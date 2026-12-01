@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDialog } from "../components/DialogProvider";
 import { Link } from "react-router";
-import { Search, Plus, Download, Filter, X, Edit3, Trash2, FileDown, Upload, Layers } from "lucide-react";
+import { Search, Plus, Download, Filter, X, Edit3, Trash2, FileDown, Upload, UserCog, Repeat, Wrench, Pencil } from "lucide-react";
 import type { ColDef, GridApi, GridReadyEvent, ICellRendererParams, ModelUpdatedEvent } from "ag-grid-enterprise";
 import apiClient from "../lib/apiClient";
 import { AssetForm } from "../components/AssetForm";
@@ -48,6 +48,17 @@ const ASSET_STATUS_CONFIG: Record<string, { label: string; badge: string }> = {
   retired:      { label: "報廢",   badge: "badge-ghost" },
   transferred:  { label: "移撥",   badge: "badge-ghost" },
 };
+
+const STATUS_CHIPS: { label: string; match: string[]; dot: string }[] = [
+  { label: "全部", match: [], dot: "bg-base-content" },
+  { label: "可用", match: ["available"], dot: "bg-success" },
+  { label: "借出", match: ["rented"], dot: "bg-primary" },
+  { label: "維修中", match: ["repairing"], dot: "bg-info" },
+  { label: "故障", match: ["faulty"], dot: "bg-error" },
+  { label: "遺失", match: ["lost"], dot: "bg-error" },
+  { label: "報廢", match: ["retired"], dot: "bg-base-content/40" },
+  { label: "移撥", match: ["transferred"], dot: "bg-base-content/40" },
+];
 
 export function AssetList() {
   const { t } = useTranslation();
@@ -367,75 +378,73 @@ export function AssetList() {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">{t("nav.assets")}</h1>
-          <p className="text-sm text-base-content/60">{t("common.showing", { count: filtered.length })}</p>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-[26px] font-bold">{t("nav.assets")}</h1>
+          <span className="num text-[15px] text-base-content/55">{assets.length}</span>
+          <span className="text-[13px] text-base-content/55">· {t("common.showing", { count: filtered.length })}</span>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <label className="input input-bordered input-sm flex items-center gap-2">
-            <Search size={14} className="opacity-50" />
+        <div className="flex flex-wrap gap-2 items-center">
+          <label className="input input-bordered h-9 flex items-center gap-2 w-60 bg-base-100">
+            <Search size={15} className="opacity-50" />
             <input
               type="text"
-              placeholder={t("common.search")}
+              placeholder="財產編號、名稱、保管人…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="grow w-32"
+              className="grow min-w-0"
             />
           </label>
-          {selectedIds.size > 0 && (
-            <button onClick={() => setShowBatchEdit(true)} className="btn btn-secondary btn-sm gap-1">
-              <Layers size={14} /> {t("assets.batchEdit.button")}
-              <span className="badge badge-sm">{selectedIds.size}</span>
-            </button>
-          )}
-          <button onClick={() => setEditingAssetId("new")} className="btn btn-primary btn-sm gap-1">
-            <Plus size={14} /> {t("assets.add")}
-          </button>
-          <button onClick={() => window.open("/api/assets-template", "_blank")} className="btn btn-ghost btn-sm gap-1">
-            <FileDown size={14} /> {t("assets.downloadTemplate")}
-          </button>
-          <button
-            onClick={() => fileRef.current?.click()}
-            disabled={importing}
-            className="btn btn-outline btn-sm gap-1"
-          >
-            {importing
-              ? <span className="loading loading-spinner loading-xs"></span>
-              : <Upload size={14} />}
-            {importing ? t("assets.importing") : t("assets.import")}
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".xlsx"
-            className="hidden"
-            onChange={handleImport}
-          />
-          <button onClick={() => window.open("/api/assets-export", "_blank")} className="btn btn-outline btn-sm gap-1">
+          <div className="dropdown dropdown-end">
+            <div tabIndex={0} role="button" className="btn btn-outline border-base-300 h-9 min-h-9 px-3 gap-1.5 font-normal bg-base-100">
+              {importing ? <span className="loading loading-spinner loading-xs"></span> : <Upload size={14} />}
+              {importing ? t("assets.importing") : t("assets.import")}
+            </div>
+            <ul tabIndex={0} className="dropdown-content menu bg-base-100 rounded-box z-20 w-52 p-2 shadow-lg border border-base-300">
+              <li><button onClick={() => fileRef.current?.click()} disabled={importing}><Upload size={14} />{t("assets.import")} (.xlsx)</button></li>
+              <li><button onClick={() => window.open("/api/assets-template", "_blank")}><FileDown size={14} />{t("assets.downloadTemplate")}</button></li>
+            </ul>
+          </div>
+          <input ref={fileRef} type="file" accept=".xlsx" className="hidden" onChange={handleImport} />
+          <button onClick={() => window.open("/api/assets-export", "_blank")} className="btn btn-outline border-base-300 h-9 min-h-9 px-3 gap-1.5 font-normal bg-base-100">
             <Download size={14} /> Excel
+          </button>
+          <button onClick={() => setEditingAssetId("new")} className="btn bg-neutral text-neutral-content border-0 h-9 min-h-9 px-3.5 gap-1.5">
+            <Plus size={15} /> {t("assets.add")}
           </button>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap gap-2 items-center">
-        <Filter size={14} className="opacity-50" />
-        <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)} className="select select-bordered select-sm">
+      {/* 狀態標籤 + 篩選 */}
+      <div className="flex flex-wrap gap-2 items-center text-[13px]">
+        {STATUS_CHIPS.map((c) => {
+          const active = c.match.length === 0 ? filterStatus === "" : c.match.includes(filterStatus);
+          const n = c.match.length === 0 ? assets.length : assets.filter((a) => c.match.includes(a.asset_status)).length;
+          return (
+            <button
+              key={c.label}
+              onClick={() => setFilterStatus(c.match[0] ?? "")}
+              className={`h-[30px] px-3 rounded-full flex items-center gap-[7px] border transition-colors ${
+                active ? "bg-neutral text-neutral-content border-neutral" : "bg-base-100 border-base-300 text-base-content/75 hover:bg-base-200"
+              }`}
+            >
+              <span className={`w-[7px] h-[7px] rounded-full ${active ? "bg-neutral-content" : c.dot}`} />
+              {c.label}
+              <span className="num text-xs opacity-70">{n}</span>
+            </button>
+          );
+        })}
+        <span className="w-px h-5 bg-base-300 mx-1" />
+        <Filter size={14} className="opacity-40" />
+        <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)} className="select select-bordered select-sm bg-base-100">
           <option value="">全部分類</option>
           {categoryOptions.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </select>
-        <select value={filterCustodian} onChange={(e) => setFilterCustodian(e.target.value)} className="select select-bordered select-sm">
+        <select value={filterCustodian} onChange={(e) => setFilterCustodian(e.target.value)} className="select select-bordered select-sm bg-base-100">
           <option value="">全部保管人</option>
           {users.map((u) => <option key={u.id} value={u.id}>{u.display_name || u.username}</option>)}
         </select>
-        <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="select select-bordered select-sm">
-          <option value="">全部狀態</option>
-          {Object.entries(ASSET_STATUS_CONFIG).map(([val, cfg]) => (
-            <option key={val} value={val}>{cfg.label}</option>
-          ))}
-        </select>
-        <select value={filterLinked} onChange={(e) => setFilterLinked(e.target.value)} className="select select-bordered select-sm">
+        <select value={filterLinked} onChange={(e) => setFilterLinked(e.target.value)} className="select select-bordered select-sm bg-base-100">
           <option value="">全部來源</option>
           <option value="mdm">MDM 裝置</option>
           <option value="standalone">獨立資產</option>
@@ -448,7 +457,7 @@ export function AssetList() {
       </div>
 
       {/* Grid */}
-      <div className="card bg-base-100 shadow p-2">
+      <div className="card bg-base-100 p-2 mb-20">
         <DataGrid<AssetRow>
           rowData={filtered}
           columnDefs={columnDefs}
@@ -459,6 +468,23 @@ export function AssetList() {
           overlayNoRowsTemplate={`<span class="opacity-50">${t("assets.noAsset")}</span>`}
         />
       </div>
+
+      {/* 底部操作列：勾選後可直接跨模組操作 */}
+      {selectedIds.size > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-neutral text-neutral-content rounded-2xl pl-[18px] pr-2.5 py-2.5 flex items-center gap-3.5 shadow-2xl whitespace-nowrap max-w-[96vw] overflow-x-auto">
+          <div className="font-bold text-sm">已選 {selectedIds.size} 筆</div>
+          <div className="w-px h-[26px] bg-neutral-content/25" />
+          <div className="flex gap-0.5 text-[13px]">
+            <button onClick={() => setShowBatchEdit(true)} className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><UserCog size={15} />移轉保管</button>
+            <Link to="/rental/list" className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Repeat size={15} />建立租借</Link>
+            <Link to="/maintenance/list" className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Wrench size={15} />送修</Link>
+            <Link to="/disposal/list" className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Trash2 size={15} />申請報廢</Link>
+            <button onClick={() => window.open("/api/assets-export", "_blank")} className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Download size={15} />匯出</button>
+          </div>
+          <button onClick={() => setShowBatchEdit(true)} className="h-9 px-4 bg-base-100 text-base-content rounded-[10px] flex items-center gap-1.5 text-[13px] font-medium"><Pencil size={14} />批量編輯</button>
+          <button onClick={() => setSelectedIds(new Set())} className="w-8 h-8 flex items-center justify-center opacity-60 hover:opacity-100" aria-label="取消選取"><X size={16} /></button>
+        </div>
+      )}
 
       <BatchEditAssetsDialog
         open={showBatchEdit}

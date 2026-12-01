@@ -6,7 +6,7 @@ import { CategoryLeafSelect } from "../components/CategoryLeafSelect";
 import apiClient from "../lib/apiClient";
 import DOMPurify from "dompurify";
 import { useDialog } from "../components/DialogProvider";
-import { ArchiveRestore,
+import { Search, List, Tablet, ArchiveRestore,
   Check, X, RotateCcw, Play, UserPlus, Clock,
   CheckCircle, AlertCircle, ArrowRight, FileDown, Archive, Plus, Trash2, Gauge, CalendarPlus, Columns3,
 } from "lucide-react";
@@ -82,6 +82,27 @@ function loadColumnState() {
   }
 }
 
+const BOARD_COLUMNS = [
+  { status: "pending", title: "待核准", dot: "bg-warning", hint: "" },
+  { status: "approved", title: "已核准 · 待取件", dot: "bg-info", hint: "" },
+  { status: "active", title: "借出中", dot: "bg-primary", hint: "依到期日排序" },
+  { status: "pending_return", title: "待核對", dot: "bg-success", hint: "借用人已回報歸還" },
+] as const;
+
+function boardFlags(g: RentalGroup): { label: string; cls: string }[] {
+  const out: { label: string; cls: string }[] = [];
+  const today = taipeiToday();
+  const end = (g.rentals[0]?.end_at || g.expected_return || "").slice(0, 10);
+  if ((g.status === "active" || g.status === "pending_return") && end) {
+    if (end < today) out.push({ label: "逾期", cls: "bg-error/12 text-error" });
+    else if (end === today) out.push({ label: "今日到期", cls: "bg-warning/15 text-warning" });
+  }
+  if (g.pending_extension) out.push({ label: "續借申請", cls: "bg-warning/15 text-warning" });
+  if (g.status === "active" && g.daily_tracking_required) out.push({ label: "每日回報", cls: "bg-primary/12 text-primary" });
+  if (g.rentals[0]?.created_via === "api") out.push({ label: "派發系統", cls: "bg-base-200 text-base-content/60" });
+  return out;
+}
+
 export function Rentals() {
   const { t } = useTranslation();
   const { user } = useAuthStore();
@@ -115,6 +136,18 @@ export function Rentals() {
   const [catLines, setCatLines] = useState<{ categoryId: string; quantity: number }[]>([{ categoryId: "", quantity: 1 }]);
 
   const groups = useMemo(() => groupByRentalNumber(rentals), [rentals]);
+  const [view, setView] = useState<"board" | "list">(() => (localStorage.getItem("rentals.view") as "board" | "list") || "board");
+  const [boardSearch, setBoardSearch] = useState("");
+  const setViewMode = (v: "board" | "list") => { setView(v); localStorage.setItem("rentals.view", v); };
+  const boardGroups = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase();
+    return groups
+      .filter((g) => BOARD_COLUMNS.some((c) => c.status === g.status))
+      .filter((g) => !q || String(g.rental_number).includes(q) || (g.borrower_name || "").toLowerCase().includes(q)
+        || g.rentals.some((r) => `${r.asset_number} ${r.device_name} ${r.asset_name}`.toLowerCase().includes(q)))
+      .sort((x, y) => (x.expected_return || "9999").localeCompare(y.expected_return || "9999"));
+  }, [groups, boardSearch]);
+  const activeCount = groups.filter((g) => g.status === "active").length;
 
   const gridApi = useRef<GridApi | null>(null);
   const onGridReady = (e: GridReadyEvent) => {
@@ -788,11 +821,21 @@ export function Rentals() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">租借管理</h1>
-          <p className="text-sm text-base-content/60">裝置借出、歸還與追蹤</p>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-[26px] font-bold">租借管理</h1>
+          <span className="text-sm text-base-content/55">進行中 {activeCount} 筆</span>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap items-center">
+          {view === "board" && (
+            <label className="input input-bordered h-9 flex items-center gap-2 w-56 bg-base-100">
+              <Search size={14} className="opacity-50" />
+              <input type="text" className="grow min-w-0" placeholder="單號、借用人、資產…" value={boardSearch} onChange={(e) => setBoardSearch(e.target.value)} />
+            </label>
+          )}
+          <div className="h-9 p-[3px] border border-base-300 rounded-[10px] flex gap-0.5 bg-base-100 text-[13px]">
+            <button onClick={() => setViewMode("board")} className={`px-2.5 rounded-[7px] flex items-center gap-1.5 ${view === "board" ? "bg-neutral text-neutral-content" : "text-base-content/60"}`}><Columns3 size={14} />看板</button>
+            <button onClick={() => setViewMode("list")} className={`px-2.5 rounded-[7px] flex items-center gap-1.5 ${view === "list" ? "bg-neutral text-neutral-content" : "text-base-content/60"}`}><List size={14} />列表</button>
+          </div>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="select select-bordered select-sm" data-tour="rental-filter">
             <option value="">全部狀態</option>
             <option value="pending">待核准</option>
@@ -980,6 +1023,89 @@ export function Rentals() {
         </div>
       )}
 
+      {view === "board" ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start" data-tour="rental-table">
+          {loading && groups.length === 0 && <div className="col-span-full py-16 flex justify-center"><span className="loading loading-spinner loading-lg" /></div>}
+          {BOARD_COLUMNS.map((col) => {
+            const cards = boardGroups.filter((g) => g.status === col.status);
+            return (
+              <div key={col.status} className="flex flex-col gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 px-1 pb-1">
+                  <span className={`w-[9px] h-[9px] rounded-[3px] ${col.dot}`} />
+                  <span className="text-sm font-bold">{col.title}</span>
+                  <span className="num text-[13px] text-base-content/45">{cards.length}</span>
+                  <span className="flex-1" />
+                  <span className="text-xs text-base-content/45">{col.hint}</span>
+                </div>
+                {cards.length === 0 && (
+                  <div className="rounded-[14px] border border-dashed border-base-300 py-8 text-center text-xs text-base-content/40">沒有項目</div>
+                )}
+                {cards.map((g) => {
+                  const flags = boardFlags(g);
+                  const firstRentalId = g.rentals[0].id;
+                  const assetsText = g.rentals.length > 1
+                    ? `${g.rentals[0].asset_number || g.rentals[0].device_name} 等 ${g.rentals.length} 台`
+                    : (g.rentals[0].asset_number || g.rentals[0].device_name || g.rentals[0].asset_name || "—");
+                  const mine = isAdmin || g.borrower_id === user?.id;
+                  return (
+                    <div key={g.rental_number} className={`bg-base-100 rounded-[14px] px-4 py-3.5 flex flex-col gap-2.5 border ${flags.some((f) => f.label === "逾期") ? "border-error/40" : "border-transparent"}`}>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="num text-[13px] font-medium text-base-content/45">#{g.rental_number}</span>
+                        <span className="flex gap-1 flex-wrap justify-end">
+                          {flags.map((f) => <span key={f.label} className={`text-[11.5px] px-2 py-0.5 rounded-full ${f.cls}`}>{f.label}</span>)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-[30px] h-[30px] rounded-full bg-base-200 flex items-center justify-center text-xs font-bold flex-none">{(g.borrower_name || "?")[0]}</div>
+                        <div className="leading-snug min-w-0">
+                          <div className="text-sm font-medium truncate">{g.borrower_name}</div>
+                          <div className="text-[12.5px] text-base-content/55 truncate">{g.purpose || "—"}</div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-1 text-[12.5px] text-base-content/70">
+                        <span className="flex items-center gap-1.5"><Tablet size={13} className="opacity-50 flex-none" /><span className="truncate">{assetsText}</span></span>
+                        <span className="flex items-center gap-1.5"><CalendarPlus size={13} className="opacity-50 flex-none" />{rentalSpanText(g)}</span>
+                      </div>
+                      {(() => {
+                        const btn = "flex-1 h-8 rounded-lg text-[13px] flex items-center justify-center";
+                        const primary = `${btn} bg-neutral text-neutral-content`;
+                        const ghost = `${btn} border border-base-300 hover:bg-base-200`;
+                        let actions: React.ReactNode = null;
+                        if (g.status === "pending" && canApprove(g)) {
+                          actions = (<>
+                            <button className={primary} onClick={() => doAction(firstRentalId, "approve")}>核准</button>
+                            <button className={ghost} onClick={() => doAction(firstRentalId, "reject")}>拒絕</button>
+                          </>);
+                        } else if (g.status === "approved" && isAdmin) {
+                          actions = <button className={primary} onClick={() => doAction(firstRentalId, "activate", activateConfirmText(g))}>登記借出</button>;
+                        } else if (g.status === "active") {
+                          if (g.pending_extension && canApprove(g)) {
+                            actions = (<>
+                              <button className={primary} onClick={() => openReviewDialog(g)}>審核續借</button>
+                              {mine && <button className={ghost} onClick={() => openReturnDialog(g, "submit")}>我要歸還</button>}
+                            </>);
+                          } else if (mine) {
+                            actions = (<>
+                              <button className={primary} onClick={() => openReturnDialog(g, "submit")}>我要歸還</button>
+                              {g.daily_tracking_required
+                                ? <button className={ghost} onClick={() => openDailyReport(g)}>每日回報</button>
+                                : !g.pending_extension && <button className={ghost} onClick={() => openExtendDialog(g)}>續借</button>}
+                            </>);
+                          }
+                        } else if (g.status === "pending_return" && canApprove(g)) {
+                          actions = <button className={primary} onClick={() => openReturnDialog(g, "verify")}>核對歸還</button>;
+                        }
+                        return actions ? <div className="flex gap-1.5 border-t border-base-200 pt-2.5">{actions}</div> : null;
+                      })()}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+      <>
       {/* Workflow */}
       <div className="flex items-center gap-2 text-xs text-base-content/50 px-1" data-tour="rental-workflow">
         <span className="badge badge-warning badge-xs">待核准</span>
@@ -1041,6 +1167,8 @@ export function Rentals() {
           getRowClass={(p) => p.data?.is_archived ? "opacity-50" : ""}
         />
       </div>
+      </>
+      )}
       <ArchivedRentalsDialog open={showArchivedDialog} onClose={() => setShowArchivedDialog(false)} onRestored={loadRentals} />
       {/* Return checklist dialog — items resolved dynamically per分類 (Phase 2a) */}
       <dialog className={`modal ${returnGroup ? "modal-open" : ""}`}>

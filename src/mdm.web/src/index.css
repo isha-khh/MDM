@@ -1,4 +1,92 @@
 @import "tailwindcss";
 @plugin "daisyui" {
-  themes: light, dark, corporate;
+  themes: corporate;
 }
+
+/* 1c「機隊畫布」設計系統：暖灰底、白色圓角卡片、Space Grotesk 數字。
+   主題名稱沿用 light / dark，DataGrid 等元件是依 data-theme 判斷深淺色。 */
+@plugin "daisyui/theme" {
+  name: "light";
+  default: true;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f3f1ec;
+  --color-base-300: #e4e0d7;
+  --color-base-content: #1a1917;
+  --color-primary: #4f46e5;
+  --color-primary-content: #ffffff;
+  --color-secondary: #75716a;
+  --color-secondary-content: #ffffff;
+  --color-accent: #c58a1b;
+  --color-accent-content: #ffffff;
+  --color-neutral: #1a1917;
+  --color-neutral-content: #f3f1ec;
+  --color-info: #3b82c4;
+  --color-info-content: #ffffff;
+  --color-success: #2f8f5b;
+  --color-success-content: #ffffff;
+  --color-warning: #c58a1b;
+  --color-warning-content: #ffffff;
+  --color-error: #c8493c;
+  --color-error-content: #ffffff;
+  --radius-selector: 999px;
+  --radius-field: 0.625rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "dark";
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #1c1b19;
+  --color-base-200: #141312;
+  --color-base-300: #2b2926;
+  --color-base-content: #efece6;
+  --color-primary: #6d66f0;
+  --color-primary-content: #ffffff;
+  --color-secondary: #9b968d;
+  --color-secondary-content: #141312;
+  --color-accent: #d9a03a;
+  --color-accent-content: #141312;
+  --color-neutral: #efece6;
+  --color-neutral-content: #141312;
+  --color-info: #7fb6ea;
+  --color-info-content: #141312;
+  --color-success: #4fbf83;
+  --color-success-content: #141312;
+  --color-warning: #d9a03a;
+  --color-warning-content: #141312;
+  --color-error: #ef8b7f;
+  --color-error-content: #141312;
+  --radius-selector: 999px;
+  --radius-field: 0.625rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --font-sans: "Noto Sans TC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-num: "Space Grotesk", "Noto Sans TC", sans-serif;
+}
+
+html, body { font-family: var(--font-sans); }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+/* 共用卡片：白底、圓角、細框，無陰影 */
+.fleet-card {
+  background: var(--color-base-100);
+  border: 1px solid color-mix(in oklab, var(--color-base-300) 70%, transparent);
+  border-radius: 1rem;
+}
+/* 既有頁面的 daisyUI card 一併套用同樣的視覺 */
+.card.shadow, .stat.shadow, .shadow { box-shadow: none; }
+.card.bg-base-100, .stat.bg-base-100 { border: 1px solid color-mix(in oklab, var(--color-base-300) 70%, transparent); }

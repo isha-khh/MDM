@@ -413,5 +413,14 @@
     "saveFailed": "Save failed",
     "loadFailed": "Failed to load settings",
     "updatedAt": "Last updated: {{at}}"
+  },
+  "rail": {
+    "overview": "Home",
+    "mdm": "Devices",
+    "asset": "Assets",
+    "rental": "Rentals",
+    "maintenance": "Repair",
+    "disposal": "Disposal",
+    "admin": "System"
   }
 }

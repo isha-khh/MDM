@@ -1,191 +1,291 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useAuthStore } from "../stores/authStore";
 import { useEventStore } from "../stores/eventStore";
-import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { Tablet, Wifi, WifiOff, Terminal, Radio, RefreshCw, Check, AlertCircle, Clock, UserCheck } from "lucide-react";
+import { Terminal, Search, CircleCheck, CircleAlert, LogIn, Repeat, Wrench, Radio, RefreshCw } from "lucide-react";
 import apiClient from "../lib/apiClient";
 import type { Device } from "../gen/mdm/v1/device_pb";
+import type { Rental } from "../lib/rentalTypes";
+
+const DAY = 24 * 60 * 60 * 1000;
+const WEEK = 7 * DAY;
+
+const COLORS = {
+  loaned: "#4f46e5",
+  online: "#2f8f5b",
+  offline: "#c58a1b",
+  lost: "#c8493c",
+  unenrolled: "#d9d5cc",
+};
+
+function ymd(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function hm(iso?: string | null) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function relTime(d: Date) {
+  const s = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
+  if (s < 60) return "剛剛";
+  if (s < 3600) return `${Math.floor(s / 60)} 分`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 時`;
+  return `${Math.floor(s / 86400)} 天`;
+}
+
+interface TodayRental {
+  key: string;
+  time: string;
+  kind: "歸還" | "取件" | "逾期" | "已歸還";
+  who: string;
+  dev: string;
+  sort: number;
+}
+
+const KIND_STYLE: Record<TodayRental["kind"], string> = {
+  已歸還: "bg-success/10 text-success",
+  歸還: "bg-base-200 text-base-content/70",
+  取件: "bg-base-200 text-base-content/70",
+  逾期: "bg-error/10 text-error",
+};
 
 export function Dashboard() {
-  const { t } = useTranslation();
   const { clients } = useAuthStore();
-  const { events } = useEventStore();
+  const events = useEventStore((s) => s.events);
   const [devices, setDevices] = useState<Device[]>([]);
-  const [rentedCount, setRentedCount] = useState(0);
+  const [rentals, setRentals] = useState<Rental[]>([]);
+  const [pendingMaint, setPendingMaint] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  const loadDevices = async () => {
+  const load = async () => {
     if (!clients) return;
     setLoading(true);
     try {
-      const [resp, rentalsResp] = await Promise.all([
-        clients.device.listDevices({ pageSize: 200 }),
-        apiClient.get("/api/rentals", { params: { status: "active" } }),
+      const [dev, ren, mnt] = await Promise.all([
+        clients.device.listDevices({ pageSize: 500 }),
+        apiClient.get("/api/rentals").catch(() => ({ data: { rentals: [] } })),
+        apiClient.get("/api/maintenance-requests").catch(() => ({ data: { requests: [] } })),
       ]);
-      setDevices(resp.devices);
-      const activeRentals: unknown[] = rentalsResp.data?.rentals ?? [];
-      const uniqueDevices = new Set(activeRentals.map((r: any) => r.device_udid));
-      setRentedCount(uniqueDevices.size);
-    } catch (err) { console.error("Failed to load devices:", err); }
-    finally { setLoading(false); }
+      setDevices(dev.devices);
+      setRentals(ren.data?.rentals ?? []);
+      const reqs: { status: string }[] = mnt.data?.requests ?? [];
+      setPendingMaint(reqs.filter((r) => r.status === "pending" || r.status === "handler_signed").length);
+    } catch (err) {
+      console.error("Failed to load dashboard:", err);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { loadDevices(); }, [clients]);
+  useEffect(() => { load(); }, [clients]);
 
-  const enrolled = devices.filter((d) => d.enrollmentStatus === "enrolled");
-  const online = enrolled.filter((d) => {
-    if (!d.lastSeen) return false;
-    return Date.now() - new Date(d.lastSeen.toDate()).getTime() < 24 * 60 * 60 * 1000;
-  });
+  const stats = useMemo(() => {
+    const now = Date.now();
+    const loanedUdids = new Set(
+      rentals.filter((r) => r.status === "active" && r.device_udid).map((r) => r.device_udid as string),
+    );
+    let loaned = 0, online = 0, offline = 0, lost = 0, unenrolled = 0;
+    const waffle: string[] = [];
+    const sorted = [...devices].sort((a, b) => {
+      const rank = (d: Device) => (loanedUdids.has(d.udid) ? 0 : 1);
+      return rank(a) - rank(b);
+    });
+    for (const d of sorted) {
+      const seen = d.lastSeen ? d.lastSeen.toDate().getTime() : 0;
+      if (d.enrollmentStatus !== "enrolled") { unenrolled++; waffle.push(COLORS.unenrolled); continue; }
+      if (loanedUdids.has(d.udid)) { loaned++; waffle.push(COLORS.loaned); continue; }
+      if (seen && now - seen < DAY) { online++; waffle.push(COLORS.online); }
+      else if (seen && now - seen < WEEK) { offline++; waffle.push(COLORS.offline); }
+      else { lost++; waffle.push(COLORS.lost); }
+    }
+    const enrolled = devices.filter((d) => d.enrollmentStatus === "enrolled");
+    const online24 = enrolled.filter((d) => d.lastSeen && now - d.lastSeen.toDate().getTime() < DAY).length;
+    const count = (pick: (d: Device) => string) => {
+      const m: Record<string, number> = {};
+      enrolled.forEach((d) => { const k = pick(d) || "Unknown"; m[k] = (m[k] || 0) + 1; });
+      return Object.entries(m).sort((a, b) => b[1] - a[1]);
+    };
+    return {
+      loaned, online, offline, lost, unenrolled, waffle, online24,
+      enrolledCount: enrolled.length,
+      os: count((d) => d.osVersion),
+    };
+  }, [devices, rentals]);
 
-  const osVersions = enrolled.reduce<Record<string, number>>((acc, d) => {
-    const v = d.osVersion || "Unknown";
-    acc[v] = (acc[v] || 0) + 1;
-    return acc;
-  }, {});
+  const today = useMemo<TodayRental[]>(() => {
+    const todayStr = ymd(new Date());
+    const out: TodayRental[] = [];
+    for (const r of rentals) {
+      const who = r.borrower_name || "—";
+      const dev = r.asset_number || r.device_name || r.asset_name || "—";
+      const endIso = r.end_at || r.expected_return;
+      const startIso = r.start_at || r.borrow_date;
+      const endDay = endIso ? endIso.slice(0, 10) : "";
+      const startDay = startIso ? startIso.slice(0, 10) : "";
+      if (r.status === "active" || r.status === "pending_return") {
+        if (endDay && endDay < todayStr) out.push({ key: r.id, time: r.end_at ? hm(r.end_at) : "逾期", kind: "逾期", who, dev, sort: 0 });
+        else if (endDay === todayStr) out.push({ key: r.id, time: r.end_at ? hm(r.end_at) : "全天", kind: "歸還", who, dev, sort: r.end_at ? new Date(r.end_at).getTime() : 1e15 });
+      } else if (r.status === "approved" && startDay === todayStr) {
+        out.push({ key: r.id, time: r.start_at ? hm(r.start_at) : "全天", kind: "取件", who, dev, sort: r.start_at ? new Date(r.start_at).getTime() : 1e15 });
+      } else if (r.status === "returned" && r.actual_return && r.actual_return.slice(0, 10) === todayStr) {
+        out.push({ key: r.id, time: hm(r.actual_return), kind: "已歸還", who, dev, sort: new Date(r.actual_return).getTime() });
+      }
+    }
+    return out.sort((a, b) => a.sort - b.sort);
+  }, [rentals]);
 
-  const models = enrolled.reduce<Record<string, number>>((acc, d) => {
-    const m = d.model || "Unknown";
-    acc[m] = (acc[m] || 0) + 1;
-    return acc;
-  }, {});
+  const dueCount = today.filter((t) => t.kind === "歸還" || t.kind === "逾期").length;
+  const now = new Date();
+  const dateText = `${now.getMonth() + 1} 月 ${now.getDate()} 日 週${"日一二三四五六"[now.getDay()]} · ${hm(now.toISOString())} 更新`;
 
-  const Dots = () => <span className="loading loading-dots loading-sm"></span>;
+  const legend = [
+    ["借出中", stats.loaned, COLORS.loaned],
+    ["在線可用", stats.online, COLORS.online],
+    ["離線", stats.offline, COLORS.offline],
+    ["失聯 > 7 天", stats.lost, COLORS.lost],
+    ["未註冊", stats.unenrolled, COLORS.unenrolled],
+  ] as const;
 
-  const recentEvents = events.slice(0, 15);
-
-  const eventStatusIcon = (status: string) => {
+  const recent = events.slice(0, 7);
+  const evIcon = (status: string) => {
     switch (status?.toLowerCase()) {
-      case "acknowledged": return <Check size={14} className="text-success" />;
-      case "error": return <AlertCircle size={14} className="text-error" />;
-      case "sent": return <Clock size={14} className="text-info" />;
-      default: return <Clock size={14} className="text-base-content/30" />;
+      case "acknowledged": return { Icon: CircleCheck, c: "text-success" };
+      case "error": return { Icon: CircleAlert, c: "text-error" };
+      default: return { Icon: LogIn, c: "text-base-content/50" };
     }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" data-tour="stats-cards">
-        <div className="stat bg-base-100 rounded-box shadow">
-          <div className="stat-figure text-primary"><Tablet size={28} /></div>
-          <div className="stat-title">{t("dashboard.totalDevices")}</div>
-          <div className="stat-value text-primary">{loading ? <Dots /> : devices.length}</div>
-          <div className="stat-desc">{t("dashboard.totalDesc")}</div>
-        </div>
-        <div className="stat bg-base-100 rounded-box shadow">
-          <div className="stat-figure text-success"><Wifi size={28} /></div>
-          <div className="stat-title">{t("dashboard.enrolled")}</div>
-          <div className="stat-value text-success">{loading ? <Dots /> : enrolled.length}</div>
-          <div className="stat-desc">{t("dashboard.enrolledDesc")}</div>
-        </div>
-        <div className="stat bg-base-100 rounded-box shadow">
-          <div className="stat-figure text-info"><Radio size={28} /></div>
-          <div className="stat-title">{t("dashboard.online")}</div>
-          <div className="stat-value text-info">{loading ? <Dots /> : online.length}</div>
-          <div className="stat-desc">{t("dashboard.onlineDesc")}</div>
-        </div>
-        <div className="stat bg-base-100 rounded-box shadow">
-          <div className="stat-figure text-warning"><WifiOff size={28} /></div>
-          <div className="stat-title">{t("dashboard.offline")}</div>
-          <div className="stat-value text-warning">{loading ? <Dots /> : enrolled.length - online.length}</div>
-          <div className="stat-desc">{t("dashboard.offlineDesc")}</div>
-        </div>
-        <div className="stat bg-base-100 rounded-box shadow">
-          <div className="stat-figure text-accent"><UserCheck size={28} /></div>
-          <div className="stat-title">{t("dashboard.rentedOut")}</div>
-          <div className="stat-value text-accent">{loading ? <Dots /> : rentedCount}</div>
-          <div className="stat-desc">{t("dashboard.rentedOutDesc")}</div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* OS + Model distribution */}
-        <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="card bg-base-100 shadow">
-            <div className="card-body">
-              <h2 className="card-title text-base">{t("dashboard.osDistribution")}</h2>
-              {loading ? <div className="flex justify-center py-8"><span className="loading loading-spinner loading-md"></span></div> : (
-                <div className="space-y-3 mt-2">
-                  {Object.entries(osVersions).sort((a, b) => b[1] - a[1]).map(([version, count]) => (
-                    <div key={version}>
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="font-medium">iPadOS {version}</span>
-                        <span className="text-base-content/60">{count} ({Math.round((count / enrolled.length) * 100)}%)</span>
-                      </div>
-                      <progress className="progress progress-primary w-full" value={count} max={enrolled.length}></progress>
-                    </div>
-                  ))}
-                  {Object.keys(osVersions).length === 0 && <div className="text-center py-4 text-base-content/50">{t("common.noData")}</div>}
-                </div>
-              )}
-            </div>
+    <div className="flex flex-col gap-9 pt-4 max-w-[1500px]">
+      {/* 今日一句話 */}
+      <div className="flex justify-between items-start gap-10 flex-wrap">
+        <div>
+          <div className="text-[13px] text-base-content/50 tracking-wider mb-3.5">{dateText}</div>
+          <div className="text-[34px] md:text-[46px] font-bold leading-tight tracking-tight">
+            <span className="num">{loading ? "—" : devices.length}</span> 台裝置，
+            <span className="num text-success">{loading ? "—" : stats.online24}</span> 台在線。
           </div>
-          <div className="card bg-base-100 shadow">
-            <div className="card-body">
-              <h2 className="card-title text-base">{t("dashboard.modelDistribution")}</h2>
-              {loading ? <div className="flex justify-center py-8"><span className="loading loading-spinner loading-md"></span></div> : (
-                <div className="space-y-3 mt-2">
-                  {Object.entries(models).sort((a, b) => b[1] - a[1]).map(([model, count]) => (
-                    <div key={model}>
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="font-medium">{model}</span>
-                        <span className="text-base-content/60">{count} ({Math.round((count / enrolled.length) * 100)}%)</span>
-                      </div>
-                      <progress className="progress progress-secondary w-full" value={count} max={enrolled.length}></progress>
-                    </div>
-                  ))}
-                  {Object.keys(models).length === 0 && <div className="text-center py-4 text-base-content/50">{t("common.noData")}</div>}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Event timeline */}
-        <div className="card bg-base-100 shadow">
-          <div className="card-body">
-            <div className="flex items-center justify-between">
-              <h2 className="card-title text-base">{t("events.title")}</h2>
-              <Link to="/events" className="btn btn-ghost btn-xs">{t("common.filter")} &rarr;</Link>
-            </div>
-            {recentEvents.length === 0 ? (
-              <div className="text-center py-8 text-base-content/50 text-sm">{t("events.noEvents")}</div>
+          <div className="text-lg md:text-[22px] text-base-content/55 mt-2.5 leading-relaxed">
+            {dueCount === 0 && stats.lost === 0 && pendingMaint === 0 ? (
+              <>今天沒有需要特別處理的事項。</>
             ) : (
-              <ul className="timeline timeline-vertical timeline-compact mt-2">
-                {recentEvents.map((evt, i) => (
-                  <li key={`${evt.id}-${i}`}>
-                    {i > 0 && <hr />}
-                    <div className="timeline-start text-xs opacity-50 w-16">
-                      {evt.timestamp ? new Date(evt.timestamp.toDate()).toLocaleTimeString() : ""}
-                    </div>
-                    <div className="timeline-middle">
-                      {eventStatusIcon(evt.status)}
-                    </div>
-                    <div className="timeline-end timeline-box py-1 px-2 text-xs">
-                      <span className="font-medium">{evt.eventType}</span>
-                      <span className="opacity-50 ml-1">{evt.udid?.slice(0, 8)}...</span>
-                    </div>
-                    {i < recentEvents.length - 1 && <hr />}
-                  </li>
-                ))}
-              </ul>
+              <>
+                今天有 <b className="text-base-content font-medium border-b-2 border-warning">{dueCount} 筆租借到期</b>，
+                <b className="text-base-content font-medium border-b-2 border-error">{stats.lost} 台裝置失聯超過一週</b>，
+                <b className="text-base-content font-medium border-b-2 border-primary">{pendingMaint} 筆維修待處理</b>。
+              </>
             )}
           </div>
         </div>
+        <div className="flex gap-2 pt-7" data-tour="quick-actions">
+          <button onClick={load} className="btn btn-square btn-outline border-base-300" title="重新整理"><RefreshCw size={16} /></button>
+          <Link to="/mdm/devices" className="btn btn-square btn-outline border-base-300" title="搜尋裝置"><Search size={16} /></Link>
+          <Link to="/mdm/commands" className="btn bg-neutral text-neutral-content border-0 gap-2"><Terminal size={16} />傳送指令</Link>
+        </div>
       </div>
 
-      {/* Quick actions */}
-      <div className="card bg-base-100 shadow">
-        <div className="card-body">
-          <h2 className="card-title text-base">{t("dashboard.quickActions")}</h2>
-          <div className="flex flex-wrap gap-3 mt-2" data-tour="quick-actions">
-            <Link to="/devices" className="btn btn-outline btn-sm gap-2"><Tablet size={16} />{t("dashboard.viewDevices")}</Link>
-            <Link to="/commands" className="btn btn-outline btn-sm gap-2"><Terminal size={16} />{t("dashboard.sendCommand")}</Link>
-            <Link to="/events" className="btn btn-outline btn-sm gap-2"><Radio size={16} />{t("dashboard.monitorEvents")}</Link>
-            <button onClick={loadDevices} className="btn btn-outline btn-sm gap-2"><RefreshCw size={16} />{t("common.refresh")}</button>
+      {/* 今日租借 */}
+      <section>
+        <div className="flex justify-between items-baseline mb-3.5">
+          <div className="text-[15px] font-bold">今日租借</div>
+          <Link to="/rental/list" className="text-[13px] text-primary hover:underline">租借管理 →</Link>
+        </div>
+        {today.length === 0 ? (
+          <div className="fleet-card p-6 text-sm text-base-content/50">今天沒有排定的取件或歸還。</div>
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+            {today.slice(0, 5).map((t) => (
+              <div key={t.key} className={`fleet-card p-4 flex flex-col gap-2.5 ${t.kind === "逾期" ? "!border-error/40" : ""}`}>
+                <div className="flex justify-between items-center">
+                  <span className="num text-xl font-medium">{t.time}</span>
+                  <span className={`text-[11.5px] px-2 py-0.5 rounded-full ${KIND_STYLE[t.kind]}`}>{t.kind}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="w-[26px] h-[26px] rounded-full bg-base-200 flex items-center justify-center text-[11px] font-bold">{t.who[0]}</div>
+                  <div className="leading-tight min-w-0">
+                    <div className="text-sm font-medium truncate">{t.who}</div>
+                    <div className="text-xs text-base-content/50 truncate">{t.dev}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
+        )}
+      </section>
+
+      <div className="grid grid-cols-1 xl:grid-cols-[1.25fr_1fr_1fr] gap-5" data-tour="stats-cards">
+        {/* 機隊全景 */}
+        <div className="fleet-card p-6 flex flex-col gap-[18px]">
+          <div className="flex justify-between items-baseline">
+            <div className="text-[15px] font-bold">機隊全景</div>
+            <span className="text-xs text-base-content/50">每格 = 1 台</span>
+          </div>
+          {loading ? (
+            <div className="py-10 flex justify-center"><span className="loading loading-spinner" /></div>
+          ) : (
+            <div className="grid gap-1" style={{ gridTemplateColumns: "repeat(24, 1fr)" }}>
+              {stats.waffle.map((c, i) => <div key={i} className="aspect-square rounded-[3px]" style={{ background: c }} />)}
+            </div>
+          )}
+          <div className="flex gap-x-[18px] gap-y-2 flex-wrap text-[12.5px] text-base-content/55 mt-auto">
+            {legend.map(([l, n, c]) => (
+              <span key={l} className="flex items-center gap-1.5">
+                <span className="w-[9px] h-[9px] rounded-sm" style={{ background: c }} />
+                {l}<b className="num text-[13px] font-medium text-base-content">{n}</b>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* 系統版本 */}
+        <div className="fleet-card p-6 flex flex-col gap-1.5">
+          <div className="text-[15px] font-bold mb-2.5">系統版本</div>
+          {stats.os.length === 0 && <div className="text-sm text-base-content/50 py-4">尚無資料</div>}
+          {stats.os.slice(0, 5).map(([v, n], i) => {
+            const pct = stats.enrolledCount ? Math.round((n / stats.enrolledCount) * 100) : 0;
+            const c = i === 0 || i === 1 ? "" : i === 2 ? "text-warning" : "text-error";
+            return (
+              <div key={v} className="flex items-baseline gap-3 py-2 border-b border-base-200 last:border-0">
+                <span className={`num text-[30px] font-medium w-[76px] ${c}`}>{pct}%</span>
+                <span className="text-sm flex-1 truncate">{v}</span>
+                <span className="num text-[13px] text-base-content/50">{n} 台</span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* 即時動態 */}
+        <div className="fleet-card p-6 flex flex-col gap-0.5 overflow-hidden">
+          <div className="flex justify-between items-center mb-2.5">
+            <div className="text-[15px] font-bold">即時動態</div>
+            <span className="flex items-center gap-1.5 text-xs text-success"><span className="w-[7px] h-[7px] rounded-full bg-success" />連線中</span>
+          </div>
+          {recent.length === 0 && (
+            <div className="text-sm text-base-content/50 py-4 flex items-center gap-2"><Radio size={14} />等待裝置事件…</div>
+          )}
+          {recent.map((e, i) => {
+            const { Icon, c } = evIcon(e.status);
+            return (
+              <div key={`${e.id}-${i}`} className="flex gap-2.5 items-start py-[7px] text-[13.5px] leading-snug">
+                <Icon size={15} className={`mt-[3px] flex-none ${c}`} />
+                <span className="flex-1 min-w-0 break-words">{e.eventType}<span className="text-base-content/50"> · {e.udid?.slice(0, 8)}</span></span>
+                <span className="num text-xs text-base-content/40 flex-none">{e.timestamp ? relTime(e.timestamp.toDate()) : ""}</span>
+              </div>
+            );
+          })}
+          {pendingMaint > 0 && (
+            <Link to="/maintenance/list" className="flex gap-2.5 items-center py-[7px] text-[13.5px] text-warning hover:underline">
+              <Wrench size={15} />{pendingMaint} 筆維修申請待處理
+            </Link>
+          )}
+          {today.some((t) => t.kind === "逾期") && (
+            <Link to="/rental/list" className="flex gap-2.5 items-center py-[7px] text-[13.5px] text-error hover:underline">
+              <Repeat size={15} />有租借已逾期未歸還
+            </Link>
+          )}
         </div>
       </div>
     </div>

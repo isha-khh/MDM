@@ -12,7 +12,7 @@ import {
   Lock, RotateCcw, Power, KeyRound, Trash2, Download, Building2, PackageMinus,
   FileDown, FileX, Info, AppWindow, FileText, Shield, Award, Package,
   CalendarClock, UserPlus, CheckCircle, Key, MapPin, MapPinOff, Navigation,
-  Volume2, Bell, Eraser, Play, RefreshCcw,
+  Volume2, Bell, Eraser, Play, RefreshCcw, Search,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -128,89 +128,107 @@ export function Commands() {
     } finally { setLoading(false); }
   };
 
+  const trackedCommands = useEventStore((s) => s.trackedCommands);
+  const clearCompleted = useEventStore((s) => s.clearCompletedCommands);
+  const [cmdSearch, setCmdSearch] = useState("");
+  const visibleCommands = COMMANDS.filter((c) =>
+    !cmdSearch || t(`commands.items.${c.label}`).toLowerCase().includes(cmdSearch.toLowerCase()) || c.label.toLowerCase().includes(cmdSearch.toLowerCase()),
+  );
+  const visibleCategories = categories.filter((cat) => visibleCommands.some((c) => c.category === cat));
+
   return (
     <>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Command list */}
-        <div className="card bg-base-100 shadow lg:col-span-1">
-          <div className="card-body p-4">
-            <h2 className="card-title text-base">{t("commands.title")}</h2>
-            <div className="overflow-y-auto max-h-[70vh] space-y-4">
-              {categories.map((cat) => (
-                <div key={cat}>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-base-content/40 mb-1 px-2">
-                    {t(`commands.categories.${cat}`)}
-                  </div>
-                  <ul className="menu menu-sm p-0 gap-0.5">
-                    {COMMANDS.filter((c) => c.category === cat).map((cmd) => (
-                      <li key={cmd.id}>
-                        <button
-                          onClick={() => setSelectedCmd(cmd)}
-                          className={`${selectedCmd.id === cmd.id ? "active" : ""} ${cmd.danger ? "text-error" : ""}`}
-                        >
-                          {cmd.icon}
-                          {t(`commands.items.${cmd.label}`)}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,1fr)_320px] gap-5 items-start">
+        {/* 1) 指令目錄 */}
+        <div className="fleet-card p-4 flex flex-col gap-4 lg:sticky lg:top-2">
+          <div className="text-lg font-bold px-1">{t("commands.title")}</div>
+          <label className="input input-bordered h-9 flex items-center gap-2 bg-base-100">
+            <Search size={14} className="opacity-50" />
+            <input type="text" className="grow min-w-0" placeholder="搜尋指令…" value={cmdSearch} onChange={(e) => setCmdSearch(e.target.value)} />
+          </label>
+          <div className="overflow-y-auto max-h-[68vh] flex flex-col gap-3.5">
+            {visibleCategories.map((cat) => (
+              <div key={cat} className="flex flex-col gap-px">
+                <div className="text-[11.5px] text-base-content/45 px-2.5 pb-1 tracking-wider">{t(`commands.categories.${cat}`)}</div>
+                {visibleCommands.filter((c) => c.category === cat).map((cmd) => {
+                  const active = selectedCmd.id === cmd.id;
+                  return (
+                    <button
+                      key={cmd.id}
+                      onClick={() => setSelectedCmd(cmd)}
+                      className={`h-[31px] flex items-center gap-2.5 px-2.5 rounded-lg text-[13.5px] text-left transition-colors ${
+                        active ? "bg-base-200 text-base-content font-medium" : cmd.danger ? "text-error hover:bg-base-200/60" : "text-base-content/70 hover:bg-base-200/60"
+                      }`}
+                    >
+                      {cmd.icon}
+                      <span className="truncate">{t(`commands.items.${cmd.label}`)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
 
-        {/* Command form */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="card bg-base-100 shadow">
-            <div className="card-body">
-              <h2 className="card-title gap-2">
-                {selectedCmd.icon}
+        {/* 2) 三步：選指令 → 選目標 → 填參數 */}
+        <div className="flex flex-col gap-6 min-w-0">
+          <div className="flex items-center gap-3.5">
+            <div className={`w-12 h-12 rounded-[14px] flex items-center justify-center ${selectedCmd.danger ? "bg-error/12 text-error" : "bg-primary/12 text-primary"}`}>
+              {selectedCmd.icon}
+            </div>
+            <div className="flex-1">
+              <div className="text-[26px] font-bold flex items-center gap-2">
                 {t(`commands.items.${selectedCmd.label}`)}
                 {selectedCmd.danger && <span className="badge badge-error badge-sm">{t("commands.danger")}</span>}
-              </h2>
+              </div>
+              <div className="text-[13.5px] text-base-content/55 mt-0.5">{t(`commands.categories.${selectedCmd.category}`)} · {selectedCmd.method}</div>
+            </div>
+          </div>
 
-              <div className="space-y-4 mt-2">
-                <div className="form-control">
-                  <label className="label">
-                    <span className="label-text font-medium">{t("commands.targetDevices")}</span>
-                  </label>
-                  <DevicePicker selected={selectedUdids} onChange={setSelectedUdids} />
-                </div>
+          <section className="flex flex-col gap-3">
+            <div className="text-sm font-bold"><span className="num text-base-content/40 mr-2">01</span>{t("commands.targetDevices")}</div>
+            <div className="fleet-card p-3">
+              <DevicePicker selected={selectedUdids} onChange={setSelectedUdids} />
+            </div>
+          </section>
 
-                {/* App picker for app-related commands */}
-                {selectedCmd.appField && (
-                  <div className="form-control">
-                    <label className="label">
-                      <span className="label-text font-medium">選擇 App</span>
-                    </label>
-                    <AppPicker
-                      appType={selectedCmd.appTypeFilter}
-                      selectedId={selectedAppId}
-                      onSelect={(app) => {
-                        if (app) {
-                          setSelectedAppId(app.id);
-                          if (selectedCmd.appField === "itunesStoreId") {
-                            setFields((f) => ({ ...f, itunesStoreId: app.itunes_store_id }));
-                          } else if (selectedCmd.appField === "manifestUrl") {
-                            setFields((f) => ({ ...f, manifestUrl: app.manifest_url }));
-                          } else if (selectedCmd.appField === "identifier") {
-                            setFields((f) => ({ ...f, identifier: app.bundle_id }));
-                          }
-                        } else {
-                          setSelectedAppId("");
+          <section className="flex flex-col gap-3">
+            <div className="text-sm font-bold"><span className="num text-base-content/40 mr-2">02</span>參數</div>
+            {!selectedCmd.appField && !(selectedCmd.fields && selectedCmd.fields.length) && (
+              <div className="text-sm text-base-content/50">這個指令不需要額外參數。</div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {/* App picker for app-related commands */}
+              {selectedCmd.appField && (
+                <div className="md:col-span-2 flex flex-col gap-1.5">
+                  <span className="text-[12.5px] text-base-content/55">選擇 App</span>
+                  <AppPicker
+                    appType={selectedCmd.appTypeFilter}
+                    selectedId={selectedAppId}
+                    onSelect={(app) => {
+                      if (app) {
+                        setSelectedAppId(app.id);
+                        if (selectedCmd.appField === "itunesStoreId") {
+                          setFields((f) => ({ ...f, itunesStoreId: app.itunes_store_id }));
+                        } else if (selectedCmd.appField === "manifestUrl") {
+                          setFields((f) => ({ ...f, manifestUrl: app.manifest_url }));
+                        } else if (selectedCmd.appField === "identifier") {
+                          setFields((f) => ({ ...f, identifier: app.bundle_id }));
                         }
-                      }}
-                    />
-                  </div>
-                )}
+                      } else {
+                        setSelectedAppId("");
+                      }
+                    }}
+                  />
+                </div>
+              )}
 
-                {/* Other fields */}
-                {selectedCmd.fields?.map((field) => (
-                  <div key={field} className="form-control">
-                    <label className="label">
-                      <span className="label-text font-medium">{t(`commands.fields.${field}`)}</span>
-                    </label>
+              {/* Other fields */}
+              {selectedCmd.fields?.map((field) => {
+                const wide = field === "payload" || field === "message";
+                return (
+                  <div key={field} className={`flex flex-col gap-1.5 ${wide ? "md:col-span-2" : ""}`}>
+                    <span className="text-[12.5px] text-base-content/55">{t(`commands.fields.${field}`)}</span>
                     {field === "payload" ? (
                       <ProfilePicker
                         selectedId={selectedProfileId}
@@ -226,37 +244,78 @@ export function Commands() {
                         onChange={(e) => setFields({ ...fields, [field]: e.target.checked })}
                         className="toggle toggle-primary"
                       />
+                    ) : field === "message" ? (
+                      <textarea
+                        value={(fields[field] as string) || ""}
+                        onChange={(e) => setFields({ ...fields, [field]: e.target.value })}
+                        className="textarea textarea-bordered min-h-[70px] bg-base-100"
+                      />
                     ) : (
                       <input
                         type="text"
                         value={(fields[field] as string) || ""}
                         onChange={(e) => setFields({ ...fields, [field]: e.target.value })}
-                        className="input input-bordered"
+                        className="input input-bordered h-10 bg-base-100"
                       />
                     )}
                   </div>
-                ))}
-
-                <button
-                  onClick={handleExecute}
-                  disabled={loading}
-                  className={`btn gap-2 ${selectedCmd.danger ? "btn-error" : "btn-primary"}`}
-                >
-                  {loading ? <span className="loading loading-spinner loading-sm"></span> : <Play size={16} />}
-                  {loading ? t("commands.executing") : t("commands.execute")}
-                </button>
-              </div>
+                );
+              })}
             </div>
+          </section>
+
+          <div className="flex items-center gap-3.5 border-t border-base-300 pt-5">
+            <div className="flex-1 text-[13px] text-base-content/55">
+              會發送 <b className="text-base-content">{selectedCmd.method}</b> 給 <b className="num text-base-content">{selectedUdids.length}</b> 台裝置，可以在右側追蹤進度
+            </div>
+            <button
+              onClick={handleExecute}
+              disabled={loading}
+              className={`h-[42px] px-5 rounded-[10px] flex items-center gap-2 text-sm font-medium text-white disabled:opacity-60 ${selectedCmd.danger ? "bg-error" : "bg-primary"}`}
+            >
+              {loading ? <span className="loading loading-spinner loading-sm"></span> : <Play size={15} />}
+              {loading ? t("commands.executing") : t("commands.execute")}
+            </button>
           </div>
 
           {result && (
-            <div className="card bg-base-100 shadow">
-              <div className="card-body">
-                <h3 className="card-title text-base">{t("commands.result")}</h3>
-                <ResponseViewer rawPayload={result} commandType={selectedCmd.label} />
-              </div>
+            <div className="fleet-card p-5">
+              <h3 className="font-bold text-sm mb-3">{t("commands.result")}</h3>
+              <ResponseViewer rawPayload={result} commandType={selectedCmd.label} />
             </div>
           )}
+        </div>
+
+        {/* 3) 執行追蹤 */}
+        <div className="fleet-card p-5 flex flex-col gap-4 lg:col-span-2 xl:col-span-1 xl:sticky xl:top-2">
+          <div className="flex justify-between items-baseline">
+            <div className="text-[15px] font-bold">執行追蹤</div>
+            <button onClick={clearCompleted} className="text-[12.5px] text-base-content/50 hover:text-base-content">清除已完成</button>
+          </div>
+          {trackedCommands.length === 0 && <div className="text-sm text-base-content/45 py-2">還沒有執行紀錄。送出指令後會顯示在這裡。</div>}
+          {trackedCommands.slice(0, 8).map((c) => {
+            const n = Math.max(c.udids.length, 1);
+            const cellCls = c.status === "acknowledged" ? "bg-success" : c.status === "error" ? "bg-error" : "bg-primary";
+            const ok = c.status === "acknowledged" ? n : 0;
+            const err = c.status === "error" ? n : 0;
+            const wait = c.status === "sent" ? n : 0;
+            return (
+              <div key={c.id} className="border border-base-300 rounded-[14px] p-3.5 flex flex-col gap-2.5">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-bold truncate">{c.label}</span>
+                  <span className="num text-xs text-base-content/45">{c.sentAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                </div>
+                <div className="flex gap-[3px]">
+                  {Array.from({ length: Math.min(n, 24) }).map((_, i) => <div key={i} className={`flex-1 h-1.5 rounded-sm ${cellCls}`} />)}
+                </div>
+                <div className="flex gap-3.5 text-xs text-base-content/55">
+                  <span className="flex items-center gap-1.5"><span className="w-[7px] h-[7px] rounded-full bg-success" />{ok} 完成</span>
+                  <span className="flex items-center gap-1.5"><span className="w-[7px] h-[7px] rounded-full bg-primary" />{wait} 等待中</span>
+                  <span className="flex items-center gap-1.5"><span className="w-[7px] h-[7px] rounded-full bg-error" />{err} 失敗</span>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
