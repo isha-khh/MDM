@@ -51,8 +51,8 @@ export function MobileHome() {
   return (
     <MobileShell title="我的租借">
       {pending.length > 0 && (
-        <div className="rounded-2xl border border-warning/40 bg-warning/10 p-4 flex flex-col gap-2">
-          <div className="flex items-center gap-2 text-warning-content">
+        <div className="rounded-[18px] bg-[#f6ead2] text-[#5e3f07] dark:bg-warning/20 p-4 flex flex-col gap-2">
+          <div className="flex items-center gap-2">
             <Clock size={16} />
             <span className="text-sm font-bold">{pending.length} 筆資料待同步</span>
           </div>
@@ -75,8 +75,7 @@ export function MobileHome() {
         </div>
       )}
 
-      <div className="text-xs font-bold text-base-content/50 uppercase tracking-wide">進行中的租借</div>
-
+      
       {loading ? (
         <div className="flex justify-center py-12"><span className="loading loading-spinner"></span></div>
       ) : myGroups.length === 0 ? (
@@ -87,8 +86,8 @@ export function MobileHome() {
           const queuedCount = queuedReports.get(rentalId) || 0;
           const extendQueued = queuedExtend.has(rentalId);
           return (
-            <div key={g.rental_number} className="card bg-base-100 border border-base-300 shadow-sm">
-              <div className="card-body p-4 gap-3">
+            <div key={g.rental_number} className="bg-base-100 rounded-[22px]">
+              <div className="p-[18px] flex flex-col gap-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="font-bold text-sm">
@@ -102,9 +101,29 @@ export function MobileHome() {
 
                 {g.status === "active" ? (
                   <>
-                    <div className="text-xs text-base-content/60">
-                      借出 {g.borrow_date?.slice(0, 10)}　→　預計 {g.expected_return?.slice(0, 10) || "—"}
-                    </div>
+                    {(() => {
+                      const start = new Date(g.borrow_date).getTime();
+                      const end = g.expected_return ? new Date(g.expected_return).getTime() : NaN;
+                      const day = 86400000;
+                      const total = isNaN(end) ? 0 : Math.max(1, Math.round((end - start) / day) + 1);
+                      const used = isNaN(end) ? 0 : Math.min(total, Math.max(0, Math.floor((Date.now() - start) / day) + 1));
+                      const left = Math.max(0, total - used);
+                      return (
+                        <div>
+                          <div className="flex justify-between text-[13px] text-base-content/65 mb-2">
+                            <span>{g.borrow_date?.slice(5, 10).replace("-", "/")} 借出</span>
+                            <span>{total > 0 ? <>還剩 <b className="text-base-content">{left} 天</b> · </> : null}{g.expected_return?.slice(5, 10).replace("-", "/") || "—"} 歸還</span>
+                          </div>
+                          {total > 0 && total <= 31 && (
+                            <div className="flex gap-[3px]">
+                              {Array.from({ length: total }).map((_, i) => (
+                                <div key={i} className={`flex-1 h-2 rounded-[3px] ${i < used ? "bg-primary" : "bg-base-300"}`} />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {(g.pending_extension || extendQueued) && (
                       <div className="text-xs text-warning-content bg-warning/10 rounded-lg px-3 py-2">
                         {g.pending_extension
@@ -114,17 +133,17 @@ export function MobileHome() {
                     )}
                     <div className="flex gap-2">
                       {g.daily_tracking_required && (
-                        <Link to={`/m/rentals/${rentalId}/daily-report`} className="btn btn-primary btn-sm flex-1 relative">
+                        <Link to={`/m/rentals/${rentalId}/daily-report`} className="flex-1 h-12 rounded-[14px] bg-neutral text-neutral-content text-[15px] font-medium flex items-center justify-center relative">
                           今日回報
                           {queuedCount > 0 && (
                             <span className="absolute -top-1.5 -right-1.5 badge badge-error badge-xs">{queuedCount}</span>
                           )}
                         </Link>
                       )}
-                      <Link to={`/m/rentals/${rentalId}/submit-return`} className="btn btn-outline btn-sm flex-1">我要歸還</Link>
+                      <Link to={`/m/rentals/${rentalId}/submit-return`} className="flex-1 h-12 rounded-[14px] border border-base-300 text-[15px] flex items-center justify-center">我要歸還</Link>
                     </div>
                     {!g.pending_extension && !extendQueued && (
-                      <Link to={`/m/rentals/${rentalId}/extend`} className="btn btn-ghost btn-sm">我要續借</Link>
+                      <Link to={`/m/rentals/${rentalId}/extend`} className="text-center text-sm text-primary py-1">我要續借</Link>
                     )}
                   </>
                 ) : (

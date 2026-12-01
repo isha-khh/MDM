@@ -268,16 +268,26 @@ export function DisposalRequests() {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">資訊資產報廢申請</h1>
-          <p className="text-sm text-base-content/60">申請報廢資產，核准後執行資料清除與報廢</p>
+          <h1 className="text-[26px] font-bold">資訊資產報廢申請</h1>
+          <p className="text-sm text-base-content/55 mt-0.5">申請報廢資產，核准後執行資料清除與報廢</p>
         </div>
-        <div className="flex gap-2 flex-wrap">
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="select select-bordered select-sm">
-            <option value="">全部狀態</option>
-            <option value="pending">待核准</option>
-            <option value="approved">已報廢</option>
-            <option value="rejected">已拒絕</option>
-          </select>
+        <div className="flex gap-2 flex-wrap items-center">
+          <div className="flex gap-1.5 text-[13px]">
+            {[
+              { v: "", l: "全部", dot: "bg-base-content" },
+              { v: "pending", l: "待核准", dot: "bg-warning" },
+              { v: "approved", l: "已報廢", dot: "bg-base-content/40" },
+              { v: "rejected", l: "已拒絕", dot: "bg-error" },
+            ].map((c) => (
+              <button
+                key={c.v}
+                onClick={() => setStatusFilter(c.v)}
+                className={`h-[30px] px-3 rounded-full flex items-center gap-[7px] border transition-colors ${statusFilter === c.v ? "bg-neutral text-neutral-content border-neutral" : "bg-base-100 border-base-300 text-base-content/75 hover:bg-base-200"}`}
+              >
+                <span className={`w-[7px] h-[7px] rounded-[3px] ${statusFilter === c.v ? "bg-neutral-content" : c.dot}`} />{c.l}
+              </button>
+            ))}
+          </div>
           <label className="flex items-center gap-1.5 cursor-pointer text-sm">
             <input type="checkbox" className="checkbox checkbox-xs" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
             顯示已封存

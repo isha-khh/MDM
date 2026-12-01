@@ -8,12 +8,14 @@ import { ResponseViewer } from "../components/ResponseViewer";
 import {
   ArrowLeft, RefreshCw, Smartphone, Lock, RotateCcw, Power,
   MapPin, Volume2, Bell, Info, AppWindow, FileText, Shield, Award,
-  Package, MapPinOff, Battery, Wifi, HardDrive, KeyRound, Trash2,
-  Download, PackageMinus, Upload, ClipboardList, RefreshCcw,
+  Package, MapPinOff, KeyRound, Trash2,
+  Download, PackageMinus, Upload, RefreshCcw, ChevronRight,
 } from "lucide-react";
 import { ProfilePicker } from "../components/ProfilePicker";
 import { AssetForm } from "../components/AssetForm";
 import apiClient from "../lib/apiClient";
+import type { Rental } from "../lib/rentalTypes";
+import { rentalSpanText } from "../lib/rentalTime";
 import {
   COMMAND_SPECS, type MDMCommandSpec, type Platform,
   inferPlatform, checkCommand, dialogRequired,
@@ -96,7 +98,7 @@ export function DeviceDetail() {
   const dialog = useDialog();
   const { udid } = useParams<{ udid: string }>();
   const { clients, user: currentUser } = useAuthStore();
-  const { trackCommand, events } = useEventStore();
+  const { trackCommand, events, trackedCommands } = useEventStore();
   const userRole = currentUser?.role || "viewer";
   const [device, setDevice] = useState<DeviceData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -123,6 +125,7 @@ export function DeviceDetail() {
   // PIN dialogs — Apple requires a 6-digit PIN for macOS DeviceLock and EraseDevice.
   const [pinDialog, setPinDialog] = useState<null | "lock" | "erase">(null);
   const [pinValue, setPinValue] = useState("");
+  const [deviceRentals, setDeviceRentals] = useState<Rental[]>([]);
   const [lockMessage, setLockMessage] = useState("");
 
   const baseUrl = import.meta.env.DEV ? "" : window.location.origin;
@@ -140,6 +143,18 @@ export function DeviceDetail() {
   }, [udid, baseUrl]);
 
   useEffect(() => { loadDevice(); }, [loadDevice]);
+
+  // 保管與租借：這台裝置的租借紀錄（新到舊）
+  useEffect(() => {
+    if (!udid) return;
+    apiClient.get("/api/rentals", { params: { show_archived: "true" } })
+      .then(({ data }) => {
+        const list: Rental[] = (data?.rentals ?? []).filter((r: Rental) => r.device_udid === udid);
+        list.sort((a, b) => b.borrow_date.localeCompare(a.borrow_date));
+        setDeviceRentals(list);
+      })
+      .catch(() => setDeviceRentals([]));
+  }, [udid]);
 
   // Auto-refresh from DB when new acknowledge events arrive for this device
   const deviceEventCount = events.filter((e) => e.udid === udid && e.eventType === "acknowledge").length;
@@ -461,187 +476,266 @@ export function DeviceDetail() {
   const cachedPayload = getCachedPayload();
   const updatedAt = getUpdatedAt();
 
+  const pendingForDevice = trackedCommands.filter((c) => c.status === "sent" && udid && c.udids.includes(udid)).length;
+  const online = !!device.last_seen && Date.now() - new Date(device.last_seen).getTime() < 24 * 60 * 60 * 1000;
+  const lastSeenText = (() => {
+    if (!device.last_seen) return { v: "—", u: "" };
+    const m = Math.floor((Date.now() - new Date(device.last_seen).getTime()) / 60000);
+    if (m < 1) return { v: "<1", u: "分鐘前" };
+    if (m < 60) return { v: String(m), u: "分鐘前" };
+    if (m < 1440) return { v: String(Math.floor(m / 60)), u: "小時前" };
+    return { v: String(Math.floor(m / 1440)), u: "天前" };
+  })();
+  const activeRental = deviceRentals.find((r) => r.status === "active" || r.status === "pending_return");
+  const pillCls = "text-xs px-2.5 py-[3px] rounded-full";
+
+  const quickCmds = COMMAND_SPECS.filter((c) => ["sendPush", "restartDevice", "lockDevice"].includes(c.method));
+  const otherCmds = COMMAND_SPECS.filter((c) => !["sendPush", "restartDevice", "lockDevice"].includes(c.method));
+
+  const renderCmdButton = (cmd: (typeof COMMAND_SPECS)[number], variant: "quick" | "grid") => {
+    const check = checkCommand(cmd, {
+      platform: devicePlatform,
+      isSupervised: !!device.is_supervised,
+      isLostMode: !!device.is_lost_mode,
+      role: userRole,
+    });
+    // Hide entirely if role doesn't permit (clean toolbar; same behavior as before).
+    if (!check.ok && check.reason === "權限不足") return null;
+    const disabled = !check.ok || executing !== null;
+    const spinner = executing === cmd.method ? <span className="loading loading-spinner loading-xs"></span> : COMMAND_ICONS[cmd.method];
+    if (variant === "quick") {
+      return (
+        <div key={cmd.method} className={check.reason ? "tooltip tooltip-bottom" : ""} data-tip={check.reason || ""}>
+          <button
+            onClick={() => executeAction(cmd)}
+            disabled={disabled}
+            className={`h-10 px-3.5 rounded-[10px] flex items-center gap-[7px] text-sm disabled:opacity-40 ${
+              cmd.method === "lockDevice" ? "bg-neutral text-neutral-content font-medium" : "border border-base-300 bg-base-100 hover:bg-base-200"
+            }`}
+          >
+            {spinner}{cmd.label}
+          </button>
+        </div>
+      );
+    }
+    return (
+      <button
+        key={cmd.method}
+        onClick={() => executeAction(cmd)}
+        disabled={disabled}
+        className={`text-left rounded-[10px] border px-[11px] py-[9px] flex flex-col gap-0.5 transition-colors ${
+          !check.ok
+            ? "border-base-300/70 bg-base-200/50 text-base-content/40 cursor-not-allowed"
+            : cmd.danger
+              ? "border-error/30 text-error hover:bg-error/5"
+              : "border-base-300 hover:bg-base-200"
+        }`}
+      >
+        <span className="flex items-center gap-[7px] text-[13.5px] font-medium">{spinner}{cmd.label}</span>
+        {check.reason && <span className="text-[11.5px] opacity-70">{check.reason}</span>}
+      </button>
+    );
+  };
+
   return (
-    <div className="space-y-4">
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <Link to="/devices" className="btn btn-ghost btn-sm btn-circle"><ArrowLeft size={18} /></Link>
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Smartphone size={24} />
-            {device.device_name || device.serial_number || udid}
-          </h1>
-          <p className="text-sm text-base-content/60 font-mono">{udid}</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className={`badge ${device.enrollment_status === "enrolled" ? "badge-success" : "badge-ghost"}`}>{device.enrollment_status}</span>
-          {device.is_lost_mode && <span className="badge badge-error gap-1"><MapPin size={12} /> 遺失模式</span>}
-          {device.is_supervised && <span className="badge badge-info gap-1"><Shield size={12} /> 受監管</span>}
-        </div>
-        <button onClick={syncAll} disabled={syncing !== null} className="btn btn-primary btn-sm gap-1">
-          {syncing === "all" ? <span className="loading loading-spinner loading-xs"></span> : <RefreshCw size={14} />}
-          全部同步
-        </button>
+    <div className="space-y-5 pt-2 max-w-[1500px]">
+      {/* Breadcrumb */}
+      <div className="flex items-center gap-2 text-[13px] text-base-content/55">
+        <Link to="/mdm/devices" className="flex items-center gap-1.5 hover:text-base-content"><ArrowLeft size={14} />裝置列表</Link>
+        <ChevronRight size={13} />
+        <span className="text-base-content">{device.device_name || device.serial_number || udid}</span>
       </div>
 
-      {/* Stats row */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      {/* Header */}
+      <div className="flex items-end gap-5 flex-wrap">
+        <div className="w-[72px] h-[72px] rounded-[18px] bg-base-100 flex items-center justify-center text-base-content/70 flex-none">
+          <Smartphone size={34} />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="num text-[34px] font-bold tracking-tight leading-tight">{device.device_name || device.serial_number || udid}</span>
+            {activeRental && <span className={`${pillCls} bg-primary/12 text-primary`}>借出中</span>}
+            <span className={`${pillCls} ${device.enrollment_status === "enrolled" ? "bg-success/12 text-success" : "bg-base-300 text-base-content/60"}`}>
+              {device.enrollment_status === "enrolled" ? "已註冊" : device.enrollment_status}
+            </span>
+            {device.is_supervised && <span className={`${pillCls} bg-base-300 text-base-content/70`}>受監管</span>}
+            {device.is_lost_mode && <span className={`${pillCls} bg-error/12 text-error flex items-center gap-1`}><MapPin size={11} />遺失模式</span>}
+          </div>
+          <div className="text-[15px] text-base-content/55 mt-1">
+            {device.model || "—"} · <span className="num">{device.serial_number || udid}</span>
+          </div>
+        </div>
+        <div className="flex gap-2 items-center flex-wrap">
+          {quickCmds.map((c) => renderCmdButton(c, "quick"))}
+          <button onClick={syncAll} disabled={syncing !== null} className="h-10 px-3.5 rounded-[10px] border border-base-300 bg-base-100 hover:bg-base-200 flex items-center gap-[7px] text-sm">
+            {syncing === "all" ? <span className="loading loading-spinner loading-xs"></span> : <RefreshCw size={15} />}
+            全部同步
+          </button>
+        </div>
+      </div>
+
+      {/* 即時狀態一排 */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 bg-base-100 rounded-2xl py-[18px]">
         {[
-          { icon: <Smartphone size={14} />, label: t("devices.serial"), value: device.serial_number },
-          { icon: <HardDrive size={14} />, label: t("devices.model"), value: device.model },
-          { icon: <Package size={14} />, label: t("devices.os"), value: device.os_version },
-          { icon: <Wifi size={14} />, label: t("devices.lastSeen"), value: device.last_seen ? new Date(device.last_seen).toLocaleString() : "-" },
-          ...(batteryPercent !== null ? [{ icon: <Battery size={14} />, label: "電量", value: `${batteryPercent}%` }] : []),
-        ].map((item) => (
-          <div key={item.label} className="stat bg-base-100 rounded-box shadow p-3">
-            <div className="stat-title text-xs flex items-center gap-1">{item.icon}{item.label}</div>
-            <div className="stat-value text-sm font-medium truncate">{item.value || "-"}</div>
+          { k: "電量", v: batteryPercent !== null ? String(batteryPercent) : "—", u: batteryPercent !== null ? "%" : "", bar: batteryPercent, c: batteryPercent !== null && batteryPercent < 20 ? "bg-error" : "bg-success" },
+          { k: "型號", v: device.model || "—", u: "", small: true },
+          { k: "系統版本", v: device.os_version || "—", u: "", num: true },
+          { k: "最後上線", v: lastSeenText.v, u: lastSeenText.u, dot: online },
+          { k: "待執行指令", v: String(pendingForDevice), u: pendingForDevice === 0 ? "佇列已清空" : "等待回應" },
+        ].map((s, i) => (
+          <div key={s.k} className={`px-6 flex flex-col gap-1.5 ${i > 0 ? "lg:border-l border-base-200" : ""}`}>
+            <div className="text-[12.5px] text-base-content/55">{s.k}</div>
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <span className={`num ${s.small ? "text-base" : "text-2xl"} font-medium truncate`}>{s.v}</span>
+              <span className="text-[13px] text-base-content/55 whitespace-nowrap">{s.u}</span>
+            </div>
+            {s.bar !== undefined && s.bar !== null ? (
+              <div className="h-1 rounded-full bg-base-200"><div className={`h-full rounded-full ${s.c}`} style={{ width: `${s.bar}%` }} /></div>
+            ) : <div className="h-1" />}
           </div>
         ))}
       </div>
 
-      {/* Tabs */}
-      <div className="card bg-base-100 shadow" data-tour="device-tabs">
-        <div className="border-b border-base-300">
-          <div role="tablist" className="tabs tabs-bordered px-4">
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-5 items-start">
+        {/* Tabs */}
+        <div className="bg-base-100 rounded-2xl" data-tour="device-tabs">
+          <div className="flex gap-1 px-5 border-b border-base-200 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
             {tabs.map((tab) => {
               const hasData = device.details?.[tab.detailsKey] !== undefined;
+              const active = activeTab === tab.key;
               return (
                 <button
                   key={tab.key}
-                  role="tab"
-                  className={`tab gap-1.5 ${activeTab === tab.key ? "tab-active" : ""}`}
                   onClick={() => setActiveTab(tab.key)}
+                  className={`pt-4 pb-3.5 px-2.5 text-sm flex items-center gap-1.5 border-b-2 -mb-px whitespace-nowrap ${active ? "border-base-content font-bold" : "border-transparent text-base-content/55"}`}
                 >
-                  {tab.icon}
                   {tab.label}
                   {hasData && <span className="w-1.5 h-1.5 rounded-full bg-success"></span>}
                 </button>
               );
             })}
             <button
-              role="tab"
-              className={`tab gap-1.5 ${activeTab === "asset" ? "tab-active" : ""}`}
               onClick={() => setActiveTab("asset")}
+              className={`pt-4 pb-3.5 px-2.5 text-sm flex items-center gap-1.5 border-b-2 -mb-px whitespace-nowrap ${activeTab === "asset" ? "border-base-content font-bold" : "border-transparent text-base-content/55"}`}
             >
-              <ClipboardList size={16} />
-              {t("assets.title")}
+              財產資訊
             </button>
           </div>
+
+          <div className="p-5">
+            {activeTab === "asset" ? (
+              /* Asset tab — special handling */
+              <AssetForm deviceUdid={udid!} />
+            ) : (
+              <>
+                {/* Tab header with sync + action buttons */}
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    {updatedAt && <p className="text-xs text-base-content/50 flex items-center gap-1.5"><RefreshCw size={12} />上次同步：{updatedAt}</p>}
+                  </div>
+                  <div className="flex gap-2">
+                    {activeTab === "profiles" && (
+                      <button onClick={() => setShowInstallProfile(true)} className="btn btn-primary btn-sm gap-1">
+                        <Upload size={14} /> 安裝描述檔
+                      </button>
+                    )}
+                    <button
+                      onClick={() => currentTab && syncTab(currentTab)}
+                      disabled={syncing !== null}
+                      className="btn btn-outline btn-sm gap-1"
+                    >
+                      {syncing === currentTab?.key ? <span className="loading loading-spinner loading-xs"></span> : <RefreshCw size={14} />}
+                      同步
+                    </button>
+                  </div>
+                </div>
+
+                {/* Tab content */}
+                {syncing === currentTab?.key ? (
+                  <div className="flex items-center justify-center py-8 gap-2 text-base-content/50">
+                    <span className="loading loading-spinner loading-md"></span>
+                    正在查詢，等待裝置回應...
+                  </div>
+                ) : cachedPayload ? (
+                  <ResponseViewer
+                    rawPayload={cachedPayload}
+                    onRemoveProfile={activeTab === "profiles" ? removeProfile : undefined}
+                    appIcons={activeTab === "apps" ? Object.fromEntries(managedApps.filter((a) => a.icon_url).map((a) => [a.bundle_id, a.icon_url])) : undefined}
+                    managedBundleIds={activeTab === "apps" ? new Set(deviceApps.map((da) => da.bundle_id)) : undefined}
+                  />
+                ) : (
+                  <div className="text-center py-8 text-base-content/50">
+                    尚無資料，點擊「同步」查詢
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="card-body p-4">
-          {activeTab === "asset" ? (
-            /* Asset tab — special handling */
-            <AssetForm deviceUdid={udid!} />
-          ) : (
-            <>
-              {/* Tab header with sync + action buttons */}
-              <div className="flex items-center justify-between mb-3">
-                <div>
-                  <h3 className="font-semibold flex items-center gap-2">
-                    {currentTab?.icon} {currentTab?.label}
-                  </h3>
-                  {updatedAt && (
-                    <p className="text-xs text-base-content/50 mt-0.5">上次同步：{updatedAt}</p>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  {activeTab === "profiles" && (
-                    <button onClick={() => setShowInstallProfile(true)} className="btn btn-primary btn-sm gap-1">
-                      <Upload size={14} /> 安裝描述檔
-                    </button>
-                  )}
-                  <button
-                    onClick={() => currentTab && syncTab(currentTab)}
-                    disabled={syncing !== null}
-                    className="btn btn-outline btn-sm gap-1"
-                  >
-                    {syncing === currentTab?.key ? <span className="loading loading-spinner loading-xs"></span> : <RefreshCw size={14} />}
-                    同步
-                  </button>
+        {/* 右側：保管與租借、其他指令 */}
+        <div className="flex flex-col gap-5">
+          <div className="bg-base-100 rounded-2xl px-[22px] py-5 flex flex-col gap-3">
+            <div className="flex justify-between items-baseline">
+              <div className="text-[15px] font-bold">保管與租借</div>
+              <button onClick={() => setActiveTab("asset")} className="text-[13px] text-primary hover:underline">財產資訊</button>
+            </div>
+            {activeRental ? (
+              <div className="flex items-center gap-3 p-3 bg-base-200/70 rounded-xl">
+                <div className="w-9 h-9 rounded-full bg-primary/12 text-primary flex items-center justify-center text-[13px] font-bold">{(activeRental.borrower_name || "?")[0]}</div>
+                <div className="flex-1 leading-snug min-w-0">
+                  <div className="text-sm font-medium">{activeRental.borrower_name} 借用中</div>
+                  <div className="text-[12.5px] text-base-content/55 truncate">單號 #{activeRental.rental_number} · {rentalSpanText(activeRental)}</div>
                 </div>
               </div>
-
-              {/* Tab content */}
-              {syncing === currentTab?.key ? (
-                <div className="flex items-center justify-center py-8 gap-2 text-base-content/50">
-                  <span className="loading loading-spinner loading-md"></span>
-                  正在查詢，等待裝置回應...
+            ) : (
+              <div className="p-3 bg-base-200/70 rounded-xl text-sm text-base-content/55">目前沒有借出</div>
+            )}
+            <div className="flex flex-col">
+              {deviceRentals.slice(0, 5).map((r) => (
+                <div key={r.id} className="grid grid-cols-[14px_1fr_auto] gap-2.5 items-start py-[7px] text-[13px]">
+                  <span className={`w-2 h-2 rounded-full mt-1.5 ${r.status === "returned" ? "bg-success" : "bg-primary"}`} />
+                  <span>{r.status === "returned" ? `${r.borrower_name} 歸還` : `借出給 ${r.borrower_name}`}（#{r.rental_number}）</span>
+                  <span className="num text-xs text-base-content/40">{r.borrow_date.slice(5, 10).replace("-", "/")}</span>
                 </div>
-              ) : cachedPayload ? (
-                <ResponseViewer
-                  rawPayload={cachedPayload}
-                  onRemoveProfile={activeTab === "profiles" ? removeProfile : undefined}
-                  appIcons={activeTab === "apps" ? Object.fromEntries(managedApps.filter((a) => a.icon_url).map((a) => [a.bundle_id, a.icon_url])) : undefined}
-                  managedBundleIds={activeTab === "apps" ? new Set(deviceApps.map((da) => da.bundle_id)) : undefined}
-                />
-              ) : (
-                <div className="text-center py-8 text-base-content/50">
-                  尚無資料，點擊「同步」查詢
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Action commands */}
-      <div className="card bg-base-100 shadow" data-tour="device-actions">
-        <div className="card-body p-4">
-          <h2 className="card-title text-base mb-2">裝置操作</h2>
-          <div className="flex flex-wrap gap-2">
-            {COMMAND_SPECS.map((cmd) => {
-              const check = checkCommand(cmd, {
-                platform: devicePlatform,
-                isSupervised: !!device.is_supervised,
-                isLostMode: !!device.is_lost_mode,
-                role: userRole,
-              });
-              // Hide entirely if role doesn't permit (clean toolbar; same behavior as before).
-              if (!check.ok && check.reason === "權限不足") return null;
-              const disabled = !check.ok || executing !== null;
-              return (
-                <div key={cmd.method} className={check.reason ? "tooltip" : ""} data-tip={check.reason || ""}>
-                  <button
-                    onClick={() => executeAction(cmd)}
-                    disabled={disabled}
-                    className={`btn btn-sm gap-1 ${cmd.danger ? "btn-error" : "btn-outline"}`}
-                  >
-                    {executing === cmd.method ? <span className="loading loading-spinner loading-xs"></span> : COMMAND_ICONS[cmd.method]}
-                    {cmd.label}
-                  </button>
-                </div>
-              );
-            })}
+              ))}
+              {deviceRentals.length === 0 && <div className="text-[13px] text-base-content/40 py-1">尚無租借紀錄</div>}
+            </div>
           </div>
 
-          {actionResult && (
-            <div className="mt-4">
-              <h3 className="text-sm font-medium mb-2">{t("commands.result")}</h3>
-              <ResponseViewer rawPayload={actionResult} />
+          <div className="bg-base-100 rounded-2xl px-[22px] py-5 flex flex-col gap-3" data-tour="device-actions">
+            <div className="text-[15px] font-bold">其他指令</div>
+            <div className="grid grid-cols-2 gap-2">
+              {otherCmds.map((c) => renderCmdButton(c, "grid"))}
             </div>
-          )}
 
-          {/* Device location display */}
-          {(() => {
-            const loc = device.details?.device_location as { latitude?: string; longitude?: string; updated_at?: string } | undefined;
-            if (!loc?.latitude || !loc?.longitude) return null;
-            const mapUrl = `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`;
-            return (
-              <div className="mt-4 p-3 bg-base-200 rounded-lg">
-                <h3 className="text-sm font-medium mb-2 flex items-center gap-1"><MapPin size={14} /> 最近定位</h3>
-                <div className="text-sm space-y-1">
-                  <div>緯度: {loc.latitude}</div>
-                  <div>經度: {loc.longitude}</div>
-                  {loc.updated_at && <div className="text-xs opacity-50">更新時間: {new Date(loc.updated_at).toLocaleString()}</div>}
-                  <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-xs gap-1 mt-1">
-                    <MapPin size={12} /> 在 Google Maps 開啟
-                  </a>
-                </div>
+            {actionResult && (
+              <div className="mt-2">
+                <h3 className="text-sm font-medium mb-2">{t("commands.result")}</h3>
+                <ResponseViewer rawPayload={actionResult} />
               </div>
-            );
-          })()}
+            )}
+
+            {/* Device location display */}
+            {(() => {
+              const loc = device.details?.device_location as { latitude?: string; longitude?: string; updated_at?: string } | undefined;
+              if (!loc?.latitude || !loc?.longitude) return null;
+              const mapUrl = `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`;
+              return (
+                <div className="mt-2 p-3 bg-base-200 rounded-lg">
+                  <h3 className="text-sm font-medium mb-2 flex items-center gap-1"><MapPin size={14} /> 最近定位</h3>
+                  <div className="text-sm space-y-1">
+                    <div>緯度: {loc.latitude}</div>
+                    <div>經度: {loc.longitude}</div>
+                    {loc.updated_at && <div className="text-xs opacity-50">更新時間: {new Date(loc.updated_at).toLocaleString()}</div>}
+                    <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-xs gap-1 mt-1">
+                      <MapPin size={12} /> 在 Google Maps 開啟
+                    </a>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
         </div>
       </div>
       {/* Install Profile Modal */}

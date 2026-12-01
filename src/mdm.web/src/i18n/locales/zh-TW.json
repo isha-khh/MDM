@@ -413,5 +413,14 @@
     "saveFailed": "儲存失敗",
     "loadFailed": "讀取設定失敗",
     "updatedAt": "最後更新：{{at}}"
+  },
+  "rail": {
+    "overview": "總覽",
+    "mdm": "裝置",
+    "asset": "財產",
+    "rental": "租借",
+    "maintenance": "維修",
+    "disposal": "報廢",
+    "admin": "系統"
   }
 }

@@ -6,7 +6,7 @@ import apiClient from "../lib/apiClient";
 import { useDialog } from "../components/DialogProvider";
 import {
   Check, X, RotateCcw, Clock, PenLine,
-  CheckCircle, AlertCircle, FileDown, Wrench,
+  CheckCircle, AlertCircle, FileDown, Wrench, ShieldAlert,
 } from "lucide-react";
 import type { ColDef, ICellRendererParams } from "ag-grid-enterprise";
 import { DataGrid } from "../components/DataGrid";
@@ -167,6 +167,25 @@ export function MaintenanceRequests() {
   const [rejectReason, setRejectReason] = useState("");
 
   const groups = useMemo(() => groupByRequestNumber(requests), [requests]);
+  const [view, setView] = useState<"queue" | "list">(() => (localStorage.getItem("maint.view") as "queue" | "list") || "queue");
+  const setViewMode = (v: "queue" | "list") => { setView(v); localStorage.setItem("maint.view", v); };
+  const [chip, setChip] = useState<string>("mine");
+  const [openNo, setOpenNo] = useState<number | null>(null);
+  const isMine = (g: MaintenanceGroup) =>
+    (g.status === "pending" && perm.canOperate) ||
+    (g.status === "handler_signed" && perm.canApprove) ||
+    (g.status === "approved" && perm.canOperate);
+  const chipDefs = [
+    { key: "mine", label: "需要你處理", dot: "bg-neutral" },
+    { key: "pending", label: "待承辦", dot: "bg-warning" },
+    { key: "handler_signed", label: "待主管核准", dot: "bg-info" },
+    { key: "approved", label: "維修中", dot: "bg-success" },
+    { key: "returned", label: "已歸還", dot: "bg-base-content/40" },
+    { key: "rejected", label: "已拒絕", dot: "bg-error" },
+  ];
+  const chipCount = (key: string) => groups.filter((g) => (key === "mine" ? isMine(g) : g.status === key)).length;
+  const queue = groups.filter((g) => (chip === "mine" ? isMine(g) : g.status === chip));
+  const openGroup = groups.find((g) => g.request_number === openNo) ?? null;
 
   const load = async () => {
     setLoading(true);
@@ -411,11 +430,15 @@ export function MaintenanceRequests() {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">設備維修申請</h1>
-          <p className="text-sm text-base-content/60">資通設備進出及維護申請單</p>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-[26px] font-bold">設備維修申請</h1>
+          <span className="num text-[15px] text-base-content/55">{groups.length}</span>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap items-center">
+          <div className="h-9 p-[3px] border border-base-300 rounded-[10px] flex gap-0.5 bg-base-100 text-[13px]">
+            <button onClick={() => setViewMode("queue")} className={`px-2.5 rounded-[7px] ${view === "queue" ? "bg-neutral text-neutral-content" : "text-base-content/60"}`}>待辦</button>
+            <button onClick={() => setViewMode("list")} className={`px-2.5 rounded-[7px] ${view === "list" ? "bg-neutral text-neutral-content" : "text-base-content/60"}`}>列表</button>
+          </div>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="select select-bordered select-sm">
             <option value="">全部狀態</option>
             <option value="pending">待承辦</option>
@@ -510,7 +533,150 @@ export function MaintenanceRequests() {
         </div>
       )}
 
-      <div className="card bg-base-100 shadow p-2">
+      {view === "queue" ? (
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-5 items-start">
+          <div className="flex flex-col gap-4 min-w-0">
+            <div className="flex flex-wrap gap-2 text-[13px]">
+              {chipDefs.map((c) => {
+                const active = chip === c.key;
+                return (
+                  <button
+                    key={c.key}
+                    onClick={() => setChip(c.key)}
+                    className={`h-[30px] px-3 rounded-full flex items-center gap-[7px] border transition-colors ${active ? "bg-neutral text-neutral-content border-neutral" : "bg-base-100 border-base-300 text-base-content/75 hover:bg-base-200"}`}
+                  >
+                    <span className={`w-[7px] h-[7px] rounded-[3px] ${active ? "bg-neutral-content" : c.dot}`} />
+                    {c.label}
+                    <span className="num text-xs opacity-70">{chipCount(c.key)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {loading && groups.length === 0 && <div className="py-12 flex justify-center"><span className="loading loading-spinner loading-lg" /></div>}
+            {!loading && queue.length === 0 && <div className="fleet-card py-14 text-center text-base-content/50">目前沒有需要處理的項目</div>}
+            <div className="flex flex-col gap-2.5">
+              {queue.map((g) => {
+                const sc = statusConfig[g.status] || statusConfig.pending;
+                const sel = openGroup?.request_number === g.request_number;
+                const assetsText = g.requests.map((r) => `${r.asset_number} ${r.asset_name}`.trim()).join("、");
+                return (
+                  <button
+                    key={g.request_number}
+                    onClick={() => setOpenNo(g.request_number)}
+                    className={`text-left bg-base-100 rounded-[14px] px-[18px] py-4 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 border-[1.5px] transition-colors ${sel ? "border-primary" : "border-transparent hover:border-base-300"}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="num text-[13px] font-medium text-base-content/45">#{g.request_number}</span>
+                      <span className="text-[15px] font-bold truncate">{assetsText || "—"}</span>
+                    </div>
+                    <span className={`badge badge-sm ${sc.badge} justify-self-end`}>{sc.label}</span>
+                    <div className="text-[13.5px] text-base-content/70 col-span-2">{g.reason || "—"}</div>
+                    <div className="text-[12.5px] text-base-content/45 flex gap-3.5 col-span-2">
+                      <span>{g.applicant_name}</span>
+                      {g.handler_name && <span>承辦 {g.handler_name} 已簽</span>}
+                      {g.contains_sensitive_data && <span className="text-error flex items-center gap-1"><ShieldAlert size={13} />含機敏資料</span>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 右側：簽核進度與動作 */}
+          <div className="fleet-card px-[30px] py-7 flex flex-col gap-[22px] xl:sticky xl:top-2 min-h-[420px]">
+            {!openGroup ? (
+              <div className="text-sm text-base-content/45 py-10 text-center">選一張維修單，查看簽核進度與可執行的動作</div>
+            ) : (() => {
+              const g = openGroup;
+              const first = g.requests[0];
+              const stageIdx = g.status === "pending" ? 1 : g.status === "handler_signed" ? 2 : g.status === "approved" ? 3 : g.status === "returned" ? 5 : 1;
+              const steps = [
+                { t: "申請送出", d: g.applicant_name },
+                { t: "承辦簽核", d: g.handler_name ? `${g.handler_name}` : "" },
+                { t: "權責主管核准", d: g.supervisor_name ? g.supervisor_name : (stageIdx === 2 ? "等待核准" : "") },
+                { t: "攜出維修", d: g.checkout_date || "" },
+                { t: "維修完成 · 歸還", d: g.return_date || "" },
+              ];
+              const rejected = g.status === "rejected";
+              return (
+                <>
+                  <div className="flex justify-between items-start gap-3">
+                    <div className="min-w-0">
+                      <div className="num text-[13px] font-medium text-base-content/45">#{g.request_number}</div>
+                      <div className="text-xl font-bold mt-0.5 break-words">
+                        {g.requests.length > 1 ? `${first.asset_number} 等 ${g.requests.length} 項` : `${first.asset_number} ${first.asset_name}`}
+                      </div>
+                      <div className="text-[13.5px] text-base-content/55 mt-0.5">申請人 {g.applicant_name}</div>
+                    </div>
+                    <button onClick={() => setOpenNo(null)} className="text-base-content/45 hover:text-base-content"><X size={18} /></button>
+                  </div>
+
+                  {rejected ? (
+                    <div className="p-3 rounded-xl bg-error/10 text-error text-sm">已拒絕{first.reject_reason ? `：${first.reject_reason}` : ""}</div>
+                  ) : (
+                    <div className="flex flex-col">
+                      {steps.map((st, i) => {
+                        const state = i < stageIdx ? "done" : i === stageIdx ? "now" : "todo";
+                        return (
+                          <div key={st.t} className="grid grid-cols-[28px_1fr] gap-3">
+                            <div className="flex flex-col items-center">
+                              <div className={`w-[22px] h-[22px] rounded-full flex items-center justify-center border-[1.5px] ${
+                                state === "done" ? "bg-success border-success text-white" : state === "now" ? "bg-base-100 border-primary text-primary" : "bg-base-100 border-base-300 text-base-300"
+                              }`}>
+                                {state === "done" ? <Check size={12} /> : <span className="w-1.5 h-1.5 rounded-full bg-current" />}
+                              </div>
+                              {i < steps.length - 1 && <div className={`flex-1 w-[1.5px] min-h-4 ${state === "done" ? "bg-success" : "bg-base-300"}`} />}
+                            </div>
+                            <div className="pb-3.5 leading-snug">
+                              <div className={`text-sm ${state === "now" ? "font-bold" : state === "done" ? "font-medium" : "text-base-content/45"}`}>{st.t}</div>
+                              <div className="text-[12.5px] text-base-content/45">{st.d}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-x-5 gap-y-3.5 text-[13.5px]">
+                    {[
+                      ["維修原因", g.reason || "—"],
+                      ["維修廠商", g.vendor || "—"],
+                      ["維修人員", g.technician || "—"],
+                      ["預計攜出", g.checkout_date || "—"],
+                      ["預計歸還", g.return_date || "—"],
+                      ["替代機", g.loaner_info || "—"],
+                    ].map(([k, v]) => (
+                      <div key={k}><div className="text-xs text-base-content/45 mb-0.5">{k}</div><div className="break-words">{v}</div></div>
+                    ))}
+                  </div>
+
+                  {g.contains_sensitive_data && (
+                    <div className="px-3.5 py-3 rounded-xl bg-error/10 text-error text-[13px] leading-relaxed flex gap-2.5">
+                      <ShieldAlert size={16} className="mt-0.5 flex-none" />
+                      <span>此設備含機敏資料，送修前請確認已備份並完成資料清除，或改用原廠到府維修。</span>
+                    </div>
+                  )}
+
+                  <div className="flex gap-2.5 mt-auto">
+                    {g.status === "pending" && perm.canOperate && (<>
+                      <button onClick={() => doAction(first, "reject")} className="flex-1 h-11 rounded-[10px] border border-base-300 text-sm hover:bg-base-200">退回</button>
+                      <button onClick={() => doAction(first, "sign")} className="flex-[2] h-11 rounded-[10px] bg-neutral text-neutral-content text-sm font-medium flex items-center justify-center gap-2"><PenLine size={15} />承辦簽核</button>
+                    </>)}
+                    {g.status === "handler_signed" && perm.canApprove && (<>
+                      <button onClick={() => doAction(first, "reject")} className="flex-1 h-11 rounded-[10px] border border-base-300 text-sm hover:bg-base-200">退回</button>
+                      <button onClick={() => openApprove(first)} className="flex-[2] h-11 rounded-[10px] bg-neutral text-neutral-content text-sm font-medium flex items-center justify-center gap-2"><PenLine size={15} />主管核准</button>
+                    </>)}
+                    {g.status === "approved" && perm.canOperate && (
+                      <button onClick={() => openReturn(first)} className="flex-1 h-11 rounded-[10px] bg-neutral text-neutral-content text-sm font-medium flex items-center justify-center gap-2"><RotateCcw size={15} />登記歸還</button>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      ) : (
+      <div className="card bg-base-100 p-2">
         <DataGrid<MaintenanceGroup>
           rowData={groups}
           columnDefs={columnDefs}
@@ -524,6 +690,7 @@ export function MaintenanceRequests() {
           getRowClass={(p) => p.data?.is_archived ? "opacity-50" : ""}
         />
       </div>
+      )}
 
       {/* Approve dialog */}
       <dialog className={`modal ${approveTarget ? "modal-open" : ""}`}>
