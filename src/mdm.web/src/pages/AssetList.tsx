@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDialog } from "../components/DialogProvider";
 import { Link } from "react-router";
-import { Search, Plus, Download, Filter, X, Edit3, Trash2, FileDown, Upload, UserCog, Repeat, Wrench, Pencil } from "lucide-react";
+import { Search, Plus, Download, Filter, X, Edit3, Trash2, FileDown, Upload, UserCog, Repeat, Wrench, Pencil, Printer } from "lucide-react";
 import type { ColDef, GridApi, GridReadyEvent, ICellRendererParams, ModelUpdatedEvent } from "ag-grid-enterprise";
 import apiClient from "../lib/apiClient";
 import { AssetForm } from "../components/AssetForm";
 import { DataGrid } from "../components/DataGrid";
 import { BatchEditAssetsDialog } from "../components/BatchEditAssetsDialog";
+import { PrintLabelsDialog } from "../components/PrintLabelsDialog";
+import { printAssetLabels } from "../lib/printAssetLabels";
 
 interface AssetRow {
   id: string;
@@ -77,6 +79,7 @@ export function AssetList() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBatchEdit, setShowBatchEdit] = useState(false);
+  const [showPrintLabels, setShowPrintLabels] = useState(false);
   const gridApiRef = useRef<GridApi<AssetRow> | null>(null);
   // IDs actually rendered by AG Grid right now — reflects BOTH our own
   // top-toolbar filters (search/category/custodian/status/linked) AND AG
@@ -220,6 +223,21 @@ export function AssetList() {
       }
       return next;
     });
+  };
+
+  // 列印已勾選資產的財產標籤（A4、3 欄 × 8 列），startCell 為第一頁從第幾格開始。
+  // 順序跟著表格目前的排序，被篩選隱藏但仍勾選的排在後面。
+  const printSelectedLabels = async (startCell: number) => {
+    const byId = new Map(assets.map((a) => [a.id, a]));
+    const ordered = [
+      ...visibleIds.filter((id) => selectedIds.has(id)),
+      ...Array.from(selectedIds).filter((id) => !visibleIds.includes(id)),
+    ]
+      .map((id) => byId.get(id))
+      .filter((a): a is AssetRow => !!a);
+    if (ordered.length === 0) return;
+    setShowPrintLabels(false);
+    await printAssetLabels(ordered, startCell);
   };
 
   const columnDefs = useMemo<ColDef<AssetRow>[]>(() => [
@@ -479,12 +497,20 @@ export function AssetList() {
             <Link to="/rental/list" className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Repeat size={15} />建立租借</Link>
             <Link to="/maintenance/list" className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Wrench size={15} />送修</Link>
             <Link to="/disposal/list" className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Trash2 size={15} />申請報廢</Link>
+            <button onClick={() => setShowPrintLabels(true)} className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Printer size={15} />列印標籤</button>
             <button onClick={() => window.open("/api/assets-export", "_blank")} className="h-9 px-[11px] rounded-[10px] flex items-center gap-1.5 hover:bg-base-100/10"><Download size={15} />匯出</button>
           </div>
           <button onClick={() => setShowBatchEdit(true)} className="h-9 px-4 bg-base-100 text-base-content rounded-[10px] flex items-center gap-1.5 text-[13px] font-medium"><Pencil size={14} />批量編輯</button>
           <button onClick={() => setSelectedIds(new Set())} className="w-8 h-8 flex items-center justify-center opacity-60 hover:opacity-100" aria-label="取消選取"><X size={16} /></button>
         </div>
       )}
+
+      <PrintLabelsDialog
+        open={showPrintLabels}
+        count={selectedIds.size}
+        onClose={() => setShowPrintLabels(false)}
+        onPrint={printSelectedLabels}
+      />
 
       <BatchEditAssetsDialog
         open={showBatchEdit}
