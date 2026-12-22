@@ -9,9 +9,17 @@ export interface LabelAsset {
   custodian_name: string;
 }
 
-const COLS = 3;
-const ROWS = 8;
-export const LABELS_PER_PAGE = COLS * ROWS;
+export const LABEL_COLS = 3;
+export const LABEL_ROWS = 8;
+export const LABELS_PER_PAGE = LABEL_COLS * LABEL_ROWS;
+const COLS = LABEL_COLS;
+const ROWS = LABEL_ROWS;
+
+/** 第一頁從第 startCell 格（1 起算，左到右、上到下）開始印時，共需要幾頁 */
+export function labelPageCount(count: number, startCell = 1): number {
+  const skip = Math.min(Math.max(0, startCell - 1), LABELS_PER_PAGE - 1);
+  return Math.max(1, Math.ceil((skip + count) / LABELS_PER_PAGE));
+}
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -33,9 +41,13 @@ function labelHtml(a: LabelAsset): string {
   </div></div>`;
 }
 
-/** 組出可直接列印的完整 HTML 文件 */
-export function buildLabelsHtml(assets: LabelAsset[]): string {
-  const cells = assets.map(labelHtml);
+/**
+ * 組出可直接列印的完整 HTML 文件。
+ * startCell：第一頁從第幾格開始印（1～24，左到右、上到下），前面的格子留白——給已經用掉一部分的標籤紙。
+ */
+export function buildLabelsHtml(assets: LabelAsset[], startCell = 1): string {
+  const skip = Math.min(Math.max(0, Math.floor(startCell) - 1), LABELS_PER_PAGE - 1);
+  const cells = [...Array.from({ length: skip }, () => `<div class="cell"></div>`), ...assets.map(labelHtml)];
   const pages: string[] = [];
   for (let i = 0; i < cells.length; i += LABELS_PER_PAGE) {
     pages.push(`<section class="sheet">${cells.slice(i, i + LABELS_PER_PAGE).join("")}</section>`);
@@ -64,7 +76,7 @@ export function buildLabelsHtml(assets: LabelAsset[]): string {
 }
 
 /** 以隱藏的 iframe 列印，不會開新分頁、也不會被彈出視窗封鎖擋住 */
-export function printAssetLabels(assets: LabelAsset[]): Promise<void> {
+export function printAssetLabels(assets: LabelAsset[], startCell = 1): Promise<void> {
   return new Promise((resolve) => {
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
@@ -88,7 +100,7 @@ export function printAssetLabels(assets: LabelAsset[]): Promise<void> {
         setTimeout(cleanup, 60000);
       });
     };
-    iframe.srcdoc = buildLabelsHtml(assets);
+    iframe.srcdoc = buildLabelsHtml(assets, startCell);
     document.body.appendChild(iframe);
   });
 }
