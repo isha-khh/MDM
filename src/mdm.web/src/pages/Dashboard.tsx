@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useAuthStore } from "../stores/authStore";
 import { useEventStore } from "../stores/eventStore";
+import { useModulePermission } from "../hooks/useModulePermission";
 import { Link } from "react-router";
 import { Terminal, Search, CircleCheck, CircleAlert, LogIn, Repeat, Wrench, Radio, RefreshCw } from "lucide-react";
 import apiClient from "../lib/apiClient";
@@ -53,7 +54,15 @@ const KIND_STYLE: Record<TodayRental["kind"], string> = {
 };
 
 export function Dashboard() {
-  const { clients } = useAuthStore();
+  const { clients, user } = useAuthStore();
+  // The dashboard is open to every signed-in user, so each block is shown (and
+  // its API called) only when the user's module level allows it — the backend
+  // refuses the rest anyway (device list: mdm viewer; rentals and maintenance
+  // list: requester).
+  const hasMdm = useModulePermission("mdm").canView;
+  const hasRental = useModulePermission("rental").canRequest;
+  const hasMaint = useModulePermission("maintenance").canRequest;
+  const canSendCommands = useModulePermission("mdm").canOperate;
   const events = useEventStore((s) => s.events);
   const [devices, setDevices] = useState<Device[]>([]);
   const [rentals, setRentals] = useState<Rental[]>([]);
@@ -65,13 +74,13 @@ export function Dashboard() {
     setLoading(true);
     try {
       const [dev, ren, mnt] = await Promise.all([
-        clients.device.listDevices({ pageSize: 500 }),
-        apiClient.get("/api/rentals").catch(() => ({ data: { rentals: [] } })),
-        apiClient.get("/api/maintenance-requests").catch(() => ({ data: { requests: [] } })),
+        hasMdm ? clients.device.listDevices({ pageSize: 500 }).catch((e) => { console.error("Failed to load devices:", e); return null; }) : null,
+        hasRental ? apiClient.get("/api/rentals").catch(() => ({ data: { rentals: [] } })) : null,
+        hasMaint ? apiClient.get("/api/maintenance-requests").catch(() => ({ data: { requests: [] } })) : null,
       ]);
-      setDevices(dev.devices);
-      setRentals(ren.data?.rentals ?? []);
-      const reqs: { status: string }[] = mnt.data?.requests ?? [];
+      setDevices(dev?.devices ?? []);
+      setRentals(ren?.data?.rentals ?? []);
+      const reqs: { status: string }[] = mnt?.data?.requests ?? [];
       setPendingMaint(reqs.filter((r) => r.status === "pending" || r.status === "handler_signed").length);
     } catch (err) {
       console.error("Failed to load dashboard:", err);
@@ -80,7 +89,10 @@ export function Dashboard() {
     }
   };
 
-  useEffect(() => { load(); }, [clients]);
+  // Reload when the permissions change too, so a level that arrives or is
+  // revoked after first render neither leaves a block empty nor calls an API
+  // the user can't use.
+  useEffect(() => { load(); }, [clients, hasMdm, hasRental, hasMaint]);
 
   const stats = useMemo(() => {
     const now = Date.now();
@@ -141,6 +153,12 @@ export function Dashboard() {
   const now = new Date();
   const dateText = `${now.getMonth() + 1} 月 ${now.getDate()} 日 週${"日一二三四五六"[now.getDay()]} · ${hm(now.toISOString())} 更新`;
 
+  const attention: [string, string][] = [];
+  if (hasRental && dueCount > 0) attention.push([`${dueCount} 筆租借到期`, "border-warning"]);
+  if (hasMdm && stats.lost > 0) attention.push([`${stats.lost} 台裝置失聯超過一週`, "border-error"]);
+  if (hasMaint && pendingMaint > 0) attention.push([`${pendingMaint} 筆維修待處理`, "border-primary"]);
+  const hasOverdue = hasRental && today.some((t) => t.kind === "逾期");
+
   const legend = [
     ["借出中", stats.loaned, COLORS.loaned],
     ["在線可用", stats.online, COLORS.online],
@@ -165,30 +183,36 @@ export function Dashboard() {
         <div>
           <div className="text-[13px] text-base-content/50 tracking-wider mb-3.5">{dateText}</div>
           <div className="text-[34px] md:text-[46px] font-bold leading-tight tracking-tight">
-            <span className="num">{loading ? "—" : devices.length}</span> 台裝置，
-            <span className="num text-success">{loading ? "—" : stats.online24}</span> 台在線。
+            {hasMdm ? (
+              <>
+                <span className="num">{loading ? "—" : devices.length}</span> 台裝置，
+                <span className="num text-success">{loading ? "—" : stats.online24}</span> 台在線。
+              </>
+            ) : (
+              <>歡迎回來，{user?.display_name || user?.username}。</>
+            )}
           </div>
           <div className="text-lg md:text-[22px] text-base-content/55 mt-2.5 leading-relaxed">
-            {dueCount === 0 && stats.lost === 0 && pendingMaint === 0 ? (
-              <>今天沒有需要特別處理的事項。</>
+            {attention.length === 0 ? (
+              <>{hasMdm || hasRental || hasMaint ? "今天沒有需要特別處理的事項。" : "你的帳號尚未開通任何模組權限，請聯絡管理員。"}</>
             ) : (
               <>
-                今天有 <b className="text-base-content font-medium border-b-2 border-warning">{dueCount} 筆租借到期</b>，
-                <b className="text-base-content font-medium border-b-2 border-error">{stats.lost} 台裝置失聯超過一週</b>，
-                <b className="text-base-content font-medium border-b-2 border-primary">{pendingMaint} 筆維修待處理</b>。
+                今天有{attention.map(([text, cls], i) => (
+                  <span key={text}>{i > 0 && "，"}<b className={`text-base-content font-medium border-b-2 ${cls}`}>{text}</b></span>
+                ))}。
               </>
             )}
           </div>
         </div>
         <div className="flex gap-2 pt-7" data-tour="quick-actions">
           <button onClick={load} className="btn btn-square btn-outline border-base-300" title="重新整理"><RefreshCw size={16} /></button>
-          <Link to="/mdm/devices" className="btn btn-square btn-outline border-base-300" title="搜尋裝置"><Search size={16} /></Link>
-          <Link to="/mdm/commands" className="btn bg-neutral text-neutral-content border-0 gap-2"><Terminal size={16} />傳送指令</Link>
+          {hasMdm && <Link to="/mdm/devices" className="btn btn-square btn-outline border-base-300" title="搜尋裝置"><Search size={16} /></Link>}
+          {canSendCommands && <Link to="/mdm/commands" className="btn bg-neutral text-neutral-content border-0 gap-2"><Terminal size={16} />傳送指令</Link>}
         </div>
       </div>
 
       {/* 今日租借 */}
-      <section>
+      {hasRental && <section>
         <div className="flex justify-between items-baseline mb-3.5">
           <div className="text-[15px] font-bold">今日租借</div>
           <Link to="/rental/list" className="text-[13px] text-primary hover:underline">租借管理 →</Link>
@@ -214,9 +238,9 @@ export function Dashboard() {
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-[1.25fr_1fr_1fr] gap-5" data-tour="stats-cards">
+      {hasMdm && <div className="grid grid-cols-1 xl:grid-cols-[1.25fr_1fr_1fr] gap-5" data-tour="stats-cards">
         {/* 機隊全景 */}
         <div className="fleet-card p-6 flex flex-col gap-[18px]">
           <div className="flex justify-between items-baseline">
@@ -276,18 +300,35 @@ export function Dashboard() {
               </div>
             );
           })}
-          {pendingMaint > 0 && (
+          {hasMaint && pendingMaint > 0 && (
             <Link to="/maintenance/list" className="flex gap-2.5 items-center py-[7px] text-[13.5px] text-warning hover:underline">
               <Wrench size={15} />{pendingMaint} 筆維修申請待處理
             </Link>
           )}
-          {today.some((t) => t.kind === "逾期") && (
+          {hasOverdue && (
             <Link to="/rental/list" className="flex gap-2.5 items-center py-[7px] text-[13.5px] text-error hover:underline">
               <Repeat size={15} />有租借已逾期未歸還
             </Link>
           )}
         </div>
-      </div>
+      </div>}
+
+      {/* Without the device module the notices above have no card to live in. */}
+      {!hasMdm && (hasOverdue || (hasMaint && pendingMaint > 0)) && (
+        <section className="fleet-card p-6 flex flex-col gap-0.5 max-w-md">
+          <div className="text-[15px] font-bold mb-2.5">待處理</div>
+          {hasMaint && pendingMaint > 0 && (
+            <Link to="/maintenance/list" className="flex gap-2.5 items-center py-[7px] text-[13.5px] text-warning hover:underline">
+              <Wrench size={15} />{pendingMaint} 筆維修申請待處理
+            </Link>
+          )}
+          {hasOverdue && (
+            <Link to="/rental/list" className="flex gap-2.5 items-center py-[7px] text-[13.5px] text-error hover:underline">
+              <Repeat size={15} />有租借已逾期未歸還
+            </Link>
+          )}
+        </section>
+      )}
     </div>
   );
 }
