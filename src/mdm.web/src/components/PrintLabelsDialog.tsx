@@ -51,13 +51,27 @@ export function PrintLabelsDialog({ open, count, onClose, onPrint }: PrintLabels
         >
           <TriangleAlert size={30} strokeWidth={2.5} className="shrink-0 mt-0.5 motion-safe:animate-pulse" aria-hidden="true" />
           <div className="min-w-0">
-            <div className="text-lg font-extrabold leading-tight">放紙方向請注意！</div>
-            <div className="mt-1 text-[15px] leading-relaxed">
-              標籤紙請 <mark className="rounded bg-black px-1.5 py-0.5 font-bold text-warning">列印面朝下</mark> 放入，
-              <mark className="rounded bg-black px-1.5 py-0.5 font-bold text-warning">第 1 格</mark> 會在
-              <mark className="rounded bg-black px-1.5 py-0.5 font-bold text-warning">離你最遠</mark> 的位置。
-            </div>
-            <div className="mt-1 text-xs font-medium text-black/80">放反會印錯位置，請先對照右側影片再列印。</div>
+            <div className="text-lg font-extrabold leading-tight">放紙方向請注意！放反會印錯位置</div>
+            <ol className="mt-2 space-y-1.5 text-[15px] leading-snug">
+              <li className="flex gap-2">
+                <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-warning">1</span>
+                <span>站在紙匣前面，照右側影片的方式放紙。</span>
+              </li>
+              <li className="flex gap-2">
+                <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-warning">2</span>
+                <span>
+                  <mark className="rounded bg-black px-1.5 py-0.5 font-bold text-warning">貼標籤的那一面朝下</mark>
+                  （朝上看到的是背面）。
+                </span>
+              </li>
+              <li className="flex gap-2">
+                <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-warning">3</span>
+                <span>
+                  紙張<mark className="rounded bg-black px-1.5 py-0.5 font-bold text-warning">上緣（第 1 格那一排）朝向遠離你的那一端</mark>，下緣靠近自己。
+                </span>
+              </li>
+            </ol>
+            <div className="mt-2 text-xs font-medium text-black/80">翻面後從上面看，左右會和下方格子相反，這是正常的。</div>
           </div>
         </div>
 
