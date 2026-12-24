@@ -21,6 +21,8 @@ services:
       WEBSOCKET_URL: ${WEBSOCKET_URL}
       VPP_TOKEN_PATH: ${VPP_TOKEN_PATH:-}
       LISTEN_ADDR: ":8080"
+      # true = 已在 Keycloak 登入的人自動進入系統；登出只退出本系統
+      OIDC_AUTO_LOGIN: ${OIDC_AUTO_LOGIN:-false}
       # 派發系統整合 API（獨立連接埠，見 docs/dispatch-integration.md）。留空 = 不啟用。
       INTEGRATION_LISTEN_ADDR: ${INTEGRATION_LISTEN_ADDR:-}
       INTEGRATION_TRUSTED_PROXIES: ${INTEGRATION_TRUSTED_PROXIES:-}

@@ -62,6 +62,7 @@ interface SSOSettingsForm {
   client_id: string;
   client_secret: string;
   redirect_url: string;
+  auto_login: boolean;
   has_client_secret?: boolean;
   updated_at?: string;
 }
@@ -72,6 +73,7 @@ const SSO_EMPTY: SSOSettingsForm = {
   client_id: "",
   client_secret: "",
   redirect_url: "",
+  auto_login: false,
 };
 
 export function Settings() {
@@ -407,6 +409,20 @@ export function Settings() {
           <p className="text-sm text-base-content/60">
             支援任何相容 OpenID Connect 的 IdP（Google、Azure AD、Keycloak、Okta 等）。
             填入後，登入頁面會出現「SSO 登入」按鈕；email 相同的既有帳號會自動綁定。
+          </p>
+
+          <label className="label cursor-pointer justify-start gap-3">
+            <input
+              type="checkbox"
+              className="toggle toggle-primary"
+              checked={ssoForm.auto_login}
+              disabled={!ssoForm.enabled}
+              onChange={(e) => ssoUpdate("auto_login", e.target.checked)}
+            />
+            <span className="label-text">自動登入（免按 SSO 按鈕）</span>
+          </label>
+          <p className="text-xs text-base-content/60">
+            已在 IdP 登入的人直接進系統，沒登入的人停在本站登入頁；按「登出」只退出本系統，不會登出 IdP。
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2">

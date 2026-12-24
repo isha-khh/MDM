@@ -606,6 +606,7 @@ type SSOSettings struct {
 	ClientID     string
 	ClientSecret string
 	RedirectURL  string
+	AutoLogin    bool
 	UpdatedAt    time.Time
 	UpdatedBy    string
 }

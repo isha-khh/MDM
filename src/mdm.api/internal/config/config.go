@@ -32,6 +32,9 @@ type Config struct {
 	OIDCClientID     string
 	OIDCClientSecret string
 	OIDCRedirectURL  string // e.g. https://mdm.example.com/api/auth/sso/callback
+	// OIDCAutoLogin sends visitors without a session straight to the IdP, and
+	// makes logout end the IdP session too.
+	OIDCAutoLogin bool
 
 	// Apple Business Manager API + DEP auto-assignment
 	ABMKeyPath      string        // PEM path; empty disables ABM
@@ -121,6 +124,7 @@ func Load() *Config {
 		OIDCClientSecret: envOr("OIDC_CLIENT_SECRET", ""),
 		OIDCRedirectURL:  envOr("OIDC_REDIRECT_URL", ""),
 		OIDCEnabled:      envOr("OIDC_CLIENT_ID", "") != "",
+		OIDCAutoLogin:    envOr("OIDC_AUTO_LOGIN", "false") == "true",
 
 		ABMKeyPath:      envOr("ABM_KEY_PATH", ""),
 		ABMClientID:     envOr("ABM_CLIENT_ID", ""),

@@ -115,3 +115,6 @@ var Migration043SQL string
 
 //go:embed migrations/044_mdm_webhook_outbox.up.sql
 var Migration044SQL string
+
+//go:embed migrations/045_sso_auto_login.up.sql
+var Migration045SQL string

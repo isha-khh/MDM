@@ -21,6 +21,11 @@ import (
 )
 
 const ssoStateCookie = "sso_state"
+const ssoReturnCookie = "sso_return"
+const ssoSilentCookie = "sso_silent"
+const ssoCookiePath = "/api/auth/sso"
+const ssoDefaultReturn = "/dashboard"
+const ssoFailedURL = "/login?sso_error=failed"
 const ssoSecretPlaceholder = "********"
 
 type SSOController struct {
@@ -71,13 +76,51 @@ func (c *SSOController) activeSettings(ctx context.Context) *domain.SSOSettings 
 		ClientID:     c.cfg.OIDCClientID,
 		ClientSecret: c.cfg.OIDCClientSecret,
 		RedirectURL:  c.cfg.OIDCRedirectURL,
+		AutoLogin:    c.cfg.OIDCAutoLogin,
 	}
 }
 
 // handleStatus tells the frontend whether SSO is currently enabled.
 func (c *SSOController) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s := c.activeSettings(r.Context())
-	writeJSON(w, map[string]bool{"enabled": s.Enabled && s.ClientID != ""})
+	enabled := s.Enabled && s.ClientID != ""
+	writeJSON(w, map[string]bool{"enabled": enabled, "auto_login": enabled && s.AutoLogin})
+}
+
+// needsInteraction reports the errors a prompt=none request gets when the IdP
+// would have had to show a page.
+func needsInteraction(code string) bool {
+	switch code {
+	case "login_required", "interaction_required", "consent_required", "account_selection_required":
+		return true
+	}
+	return false
+}
+
+// setSSOCookie sets (or, with maxAge < 0, removes) a cookie scoped to the SSO routes.
+func (c *SSOController) setSSOCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: value, Path: ssoCookiePath,
+		HttpOnly: true, Secure: c.cfg.CookieSecure,
+		MaxAge: maxAge, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// safeReturnPath accepts only a path on this site, so the login flow cannot be
+// used as an open redirect.
+func safeReturnPath(p string) string {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, "\\\r\n\t") {
+		return ssoDefaultReturn
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return ssoDefaultReturn
+	}
+	switch {
+	case u.Path == "/", u.Path == "/login", u.Path == "/logged-out", strings.HasPrefix(u.Path, "/api/"):
+		return ssoDefaultReturn
+	}
+	return p
 }
 
 // handleSettings is GET/PUT /api/settings/sso — requires sys_admin.
@@ -99,6 +142,7 @@ func (c *SSOController) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"client_secret":     "",
 			"has_client_secret": hasSecret,
 			"redirect_url":      s.RedirectURL,
+			"auto_login":        s.AutoLogin,
 			"updated_at":        s.UpdatedAt.Format(time.RFC3339),
 		})
 
@@ -109,6 +153,7 @@ func (c *SSOController) handleSettings(w http.ResponseWriter, r *http.Request) {
 			ClientID     string `json:"client_id"`
 			ClientSecret string `json:"client_secret"`
 			RedirectURL  string `json:"redirect_url"`
+			AutoLogin    bool   `json:"auto_login"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body")
@@ -127,6 +172,7 @@ func (c *SSOController) handleSettings(w http.ResponseWriter, r *http.Request) {
 			ClientID:     body.ClientID,
 			ClientSecret: body.ClientSecret,
 			RedirectURL:  body.RedirectURL,
+			AutoLogin:    body.AutoLogin,
 		}
 		if err := c.settingsRepo.Upsert(r.Context(), s, claims.UserID); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -157,7 +203,7 @@ func (c *SSOController) handleStart(w http.ResponseWriter, r *http.Request) {
 	meta, err := c.discover(s.IssuerURL)
 	if err != nil {
 		log.Printf("SSO discover (issuer=%q): %v", s.IssuerURL, err)
-		http.Error(w, fmt.Sprintf("SSO discover failed (issuer=%q): %v", s.IssuerURL, err), http.StatusServiceUnavailable)
+		http.Redirect(w, r, ssoFailedURL, http.StatusFound)
 		return
 	}
 
@@ -173,12 +219,23 @@ func (c *SSOController) handleStart(w http.ResponseWriter, r *http.Request) {
 		MaxAge: 600, SameSite: http.SameSiteLaxMode,
 	})
 
+	c.setSSOCookie(w, ssoReturnCookie, url.QueryEscape(safeReturnPath(r.URL.Query().Get("return"))), 600)
+
 	q := url.Values{}
 	q.Set("client_id", s.ClientID)
 	q.Set("response_type", "code")
 	q.Set("scope", "openid email profile")
 	q.Set("redirect_uri", s.RedirectURL)
 	q.Set("state", state)
+
+	// silent=1 is the automatic attempt: the IdP must not show a page, so
+	// someone without an IdP session comes back to our own login page.
+	silentMaxAge := -1
+	if r.URL.Query().Get("silent") == "1" {
+		q.Set("prompt", "none")
+		silentMaxAge = 600
+	}
+	c.setSSOCookie(w, ssoSilentCookie, "1", silentMaxAge)
 
 	http.Redirect(w, r, meta.AuthorizationEndpoint+"?"+q.Encode(), http.StatusFound)
 }
@@ -187,39 +244,55 @@ func (c *SSOController) handleStart(w http.ResponseWriter, r *http.Request) {
 func (c *SSOController) handleCallback(w http.ResponseWriter, r *http.Request) {
 	stateCookie, err := r.Cookie(ssoStateCookie)
 	if err != nil || r.URL.Query().Get("state") != stateCookie.Value {
-		http.Error(w, "invalid state", http.StatusBadRequest)
+		// Also what two tabs signing in at once look like.
+		http.Redirect(w, r, ssoFailedURL, http.StatusFound)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: ssoStateCookie, Value: "", Path: "/", MaxAge: -1})
 
 	code := r.URL.Query().Get("code")
 	if code == "" {
+		if _, err := r.Cookie(ssoSilentCookie); err == nil && needsInteraction(r.URL.Query().Get("error")) {
+			// Not an error: nobody is signed in at the IdP.
+			back := url.Values{"sso": {"none"}}
+			if cookie, err := r.Cookie(ssoReturnCookie); err == nil {
+				if p, err := url.QueryUnescape(cookie.Value); err == nil && safeReturnPath(p) != ssoDefaultReturn {
+					back.Set("next", p)
+				}
+			}
+			c.setSSOCookie(w, ssoSilentCookie, "", -1)
+			c.setSSOCookie(w, ssoReturnCookie, "", -1)
+			http.Redirect(w, r, "/login?"+back.Encode(), http.StatusFound)
+			return
+		}
+
 		errDesc := r.URL.Query().Get("error_description")
 		if errDesc == "" {
 			errDesc = r.URL.Query().Get("error")
 		}
-		http.Error(w, "no authorization code: "+errDesc, http.StatusBadRequest)
+		log.Printf("SSO callback: no authorization code: %q", errDesc)
+		http.Redirect(w, r, ssoFailedURL, http.StatusFound)
 		return
 	}
 
 	s := c.activeSettings(r.Context())
 	meta, err := c.discover(s.IssuerURL)
 	if err != nil {
-		http.Error(w, "SSO not available", http.StatusServiceUnavailable)
+		http.Redirect(w, r, ssoFailedURL, http.StatusFound)
 		return
 	}
 
 	tokens, err := c.exchangeCode(meta.TokenEndpoint, code, s)
 	if err != nil {
 		log.Printf("SSO token exchange: %v", err)
-		http.Error(w, "token exchange failed", http.StatusBadGateway)
+		http.Redirect(w, r, ssoFailedURL, http.StatusFound)
 		return
 	}
 
 	info, err := c.fetchUserinfo(meta.UserinfoEndpoint, tokens.AccessToken)
 	if err != nil {
 		log.Printf("SSO userinfo: %v", err)
-		http.Error(w, "userinfo failed", http.StatusBadGateway)
+		http.Redirect(w, r, ssoFailedURL, http.StatusFound)
 		return
 	}
 
@@ -247,7 +320,7 @@ func (c *SSOController) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !user.IsActive {
-		http.Redirect(w, r, "/?sso_error=inactive", http.StatusFound)
+		http.Redirect(w, r, "/login?sso_error=inactive", http.StatusFound)
 		return
 	}
 
@@ -262,7 +335,14 @@ func (c *SSOController) handleCallback(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true, Secure: c.cfg.CookieSecure,
 		SameSite: http.SameSiteLaxMode, MaxAge: 24 * 60 * 60,
 	})
-	http.Redirect(w, r, "/dashboard", http.StatusFound)
+	returnPath := ssoDefaultReturn
+	if cookie, err := r.Cookie(ssoReturnCookie); err == nil {
+		if p, err := url.QueryUnescape(cookie.Value); err == nil {
+			returnPath = safeReturnPath(p)
+		}
+	}
+	c.setSSOCookie(w, ssoReturnCookie, "", -1)
+	http.Redirect(w, r, returnPath, http.StatusFound)
 }
 
 // provisionUser creates a viewer account for first-time SSO users.
