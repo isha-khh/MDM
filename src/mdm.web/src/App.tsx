@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router";
 import { AgGridProvider } from "ag-grid-react";
 import { AllEnterpriseModule, IntegratedChartsModule } from "ag-grid-enterprise";
 
@@ -30,6 +30,7 @@ import { DEPTemplates } from "./pages/DEPTemplates";
 import { useState, useEffect, Suspense, lazy } from "react";
 import { useParams } from "react-router";
 import { wireAutoFlush } from "./lib/offlineQueue";
+import { loginPath, safeNext } from "./lib/loginPath";
 
 // Lazy-loaded so the mobile self-service bundle (and its PWA-cached app
 // shell) stays a small, separate chunk from the desktop admin app — a phone
@@ -52,6 +53,7 @@ import {AgChartsEnterpriseModule} from "ag-charts-enterprise";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
+  const location = useLocation();
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-base-200">
@@ -60,7 +62,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={loginPath(location.pathname + location.search)} replace />;
   }
   return <>{children}</>;
 }
@@ -68,6 +70,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 function AppRoutes() {
   const { isAuthenticated, isLoading, checkAuth } = useAuthStore();
   const [initialized, setInitialized] = useState<boolean | null>(null);
+  const { search } = useLocation();
 
   useEffect(() => { checkAuth(); }, [checkAuth]);
 
@@ -103,7 +106,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/setup" element={<Navigate to="/login" replace />} />
-      <Route path="/login" element={isAuthenticated ? <Navigate to="/dashboard" /> : <Login />} />
+      <Route path="/login" element={isAuthenticated ? <Navigate to={safeNext(search)} replace /> : <Login />} />
+      <Route path="/logged-out" element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <Login loggedOut />} />
 
       {/* Mobile self-service (借用人手機版): no sidebar/Layout, own minimal
           chrome (MobileShell) — reached from a home-screen PWA install, so

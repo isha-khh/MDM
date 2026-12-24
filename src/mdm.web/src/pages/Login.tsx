@@ -4,10 +4,15 @@ import { useAuthStore } from "../stores/authStore";
 import { useTranslation } from "react-i18next";
 import { Lock, User, UserPlus, Building2, Eye, EyeOff } from "lucide-react";
 import apiClient from "../lib/apiClient";
+import { safeNext } from "../lib/loginPath";
 
 type Mode = "login" | "register";
 
-export function Login() {
+const AUTO_SSO_KEY = "sso_auto_at";
+// If SSO "succeeds" but no session sticks, this stops an endless redirect.
+const AUTO_SSO_COOLDOWN_MS = 30_000;
+
+export function Login({ loggedOut = false }: { loggedOut?: boolean }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<Mode>("login");
   const [username, setUsername] = useState("");
@@ -19,17 +24,42 @@ export function Login() {
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [ssoEnabled, setSSOEnabled] = useState(false);
+  // True while we don't yet know whether to redirect, so the form doesn't flash.
+  const [checkingSSO, setCheckingSSO] = useState(true);
   const { login } = useAuthStore();
   const navigate = useNavigate();
+  const next = safeNext(window.location.search);
+  const ssoURL = `/api/auth/sso?return=${encodeURIComponent(next)}`;
 
   useEffect(() => {
-    apiClient.get("/api/auth/sso/status").then(({ data }) => setSSOEnabled(!!data.enabled)).catch(() => {});
     // Handle SSO error redirected back from backend
     const params = new URLSearchParams(window.location.search);
-    if (params.get("sso_error") === "inactive") {
+    const ssoError = params.get("sso_error");
+    if (ssoError === "inactive") {
       setError("帳號尚未啟用，請聯絡管理員");
+    } else if (ssoError) {
+      setError("組織帳號登入失敗，請再試一次");
     }
-  }, []);
+    // ?local=1 is the way in for password accounts when auto login is on.
+    const stay = loggedOut || !!ssoError || params.has("local") || params.has("sso");
+    // The message stays on screen, but the address becomes /login, so reloading
+    // tries auto login again (someone may have signed in at the IdP meanwhile).
+    if (loggedOut || params.get("sso") === "none") {
+      sessionStorage.removeItem(AUTO_SSO_KEY);
+      window.history.replaceState(window.history.state, "", next === "/dashboard" ? "/login" : `/login?next=${encodeURIComponent(next)}`);
+    }
+    apiClient.get("/api/auth/sso/status").then(({ data }) => {
+      setSSOEnabled(!!data.enabled);
+      const last = Number(sessionStorage.getItem(AUTO_SSO_KEY));
+      if (data.auto_login && !stay && Date.now() - last > AUTO_SSO_COOLDOWN_MS) {
+        sessionStorage.setItem(AUTO_SSO_KEY, String(Date.now()));
+        // silent: without an IdP session we come back here (?sso=none).
+        window.location.replace(`${ssoURL}&silent=1`);
+        return;
+      }
+      setCheckingSSO(false);
+    }).catch(() => setCheckingSSO(false));
+  }, [loggedOut, ssoURL, next]);
 
   const reset = () => {
     setUsername(""); setPassword(""); setDisplayName(""); setConfirmPassword("");
@@ -42,7 +72,7 @@ export function Login() {
     setLoading(true);
     try {
       await login(username, password);
-      navigate("/dashboard");
+      navigate(next);
     } catch (err) {
       const msg = (err as { response?: { data?: { code?: string; error?: string } } })?.response?.data;
       if (msg?.code === "inactive") {
@@ -77,6 +107,14 @@ export function Login() {
   ];
   const fieldCls = "h-12 rounded-xl bg-base-100 border border-base-300 px-3.5 flex items-center gap-2 text-[15px] focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15";
 
+  if (checkingSSO) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-base-200">
+        <span className="loading loading-spinner loading-lg text-primary"></span>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-base-200 text-base-content">
       {/* 品牌面板 */}
@@ -101,6 +139,7 @@ export function Login() {
             <div className="text-[15px] text-base-content/55 mt-1">{mode === "login" ? t("login.subtitle") : "建立新帳號，經管理員啟用後即可登入"}</div>
           </div>
 
+          {loggedOut && <div role="status" className="alert py-2"><span>您已登出</span></div>}
           {error && <div role="alert" className="alert alert-error py-2"><span>{error}</span></div>}
           {success && <div role="alert" className="alert alert-success py-2"><span>{success}</span></div>}
 
@@ -129,7 +168,7 @@ export function Login() {
               {ssoEnabled && (
                 <>
                   <div className="flex items-center gap-3 text-[12.5px] text-base-content/40"><div className="flex-1 h-px bg-base-300" />或<div className="flex-1 h-px bg-base-300" /></div>
-                  <a href="/api/auth/sso" className="h-[50px] rounded-xl border border-base-300 bg-base-100 flex items-center justify-center gap-2 text-[15px]">
+                  <a href={ssoURL} className="h-[50px] rounded-xl border border-base-300 bg-base-100 flex items-center justify-center gap-2 text-[15px]">
                     <Building2 size={17} />使用組織帳號登入 (SSO)
                   </a>
                 </>

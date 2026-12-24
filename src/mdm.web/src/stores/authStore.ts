@@ -71,6 +71,9 @@ export const useAuthStore = create<AuthStore>((set) => ({
     try {
       await apiClient.post("/api/logout");
     } catch { /* ignore */ }
-    set({ user: null, modulePermissions: {}, clients: null, isAuthenticated: false });
+    // Only this app is signed out; the IdP session stays for other systems.
+    // A full page load, not a state change: flipping isAuthenticated here would
+    // send ProtectedRoute to /login, which may sign the user straight back in.
+    window.location.assign("/logged-out");
   },
 }));
